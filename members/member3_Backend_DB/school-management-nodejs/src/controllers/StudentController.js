@@ -22,8 +22,10 @@ export class StudentController {
    * @param {Object} deps - Phụ thuộc được tiêm vào
    * @param {Object} deps.studentService - Dịch vụ nghiệp vụ học sinh
    */
-  constructor({ studentService }) {
+  constructor({ studentService, studentRepo, parentManagement }) {
     this.studentService = studentService;
+    this.studentRepo = studentRepo;
+    this.parentManagement = parentManagement;
   }
 
   /**
@@ -170,7 +172,14 @@ export class StudentController {
           return res.status(403).json({ success: false, message: 'GVCN chỉ được tạo học sinh thuộc lớp chủ nhiệm.', code: 'GVCN_SCOPE_VIOLATION' });
         }
       }
-      const created = await this.studentService.createStudent(req.body, req.user);
+      // BGH có thể kèm liên kết trong cùng giao dịch tạo hồ sơ.
+      const { parentAssociation, ...student } = req.body ?? {};
+      if (parentAssociation && req.user?.role !== 'BGH') {
+        return res.status(403).json({ success: false, message: 'Chỉ BGH được tạo liên kết phụ huynh.' });
+      }
+      const created = parentAssociation
+        ? await this.parentManagement.createStudent(this.studentRepo, student, parentAssociation, { ...req.user, ip: req.ip })
+        : await this.studentService.createStudent(student, req.user);
       return res.status(201).json({
         success: true,
         message: 'Thêm học sinh mới thành công.',

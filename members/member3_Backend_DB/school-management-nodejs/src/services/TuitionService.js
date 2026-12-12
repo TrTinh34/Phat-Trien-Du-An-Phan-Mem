@@ -97,25 +97,11 @@ export class TuitionService {
   async resolveStudentCodeForUser(currentUser, fallbackCode = undefined) {
     if (!currentUser) return fallbackCode;
 
-    // Phạm vi Phụ huynh (PH): tra cứu qua parent_students, fallback theo quy ước tên tài khoản
+    // Quyền phụ huynh chỉ đến từ quan hệ đã xác minh, kể cả khi không có mã mặc định.
     if (currentUser.role === 'PH') {
-      const linkedCode = this.parentStudentRepo
-        ? await this.parentStudentRepo.findPrimaryStudentCodeByParentUserId(currentUser.id)
-        : null;
-      if (linkedCode) return linkedCode;
-
-      if (!fallbackCode || String(fallbackCode).startsWith('ph.')) {
-        const username = currentUser.username || '';
-        const match = username.match(/hs0*(\d+)/i);
-        if (match) {
-          const num = parseInt(match[1], 10);
-          return `HS${String(num).padStart(3, '0')}`;
-        }
-        if (username.includes('001') || username === 'ph001') {
-          return 'HS001';
-        }
-      }
-      return fallbackCode;
+      return this.parentStudentRepo?.findPrimaryStudentCodeByParentUserId(
+        currentUser.id, currentUser.authorizedStudentCode ?? fallbackCode ?? null,
+      );
     }
 
     // Phạm vi Học sinh (HS): tra cứu họ tên từ bảng users sang bảng students
@@ -147,6 +133,20 @@ export class TuitionService {
       return await this.tuitionRepo.findByClassName(className);
     }
     return await this.tuitionRepo.findAll();
+  }
+
+  /**
+   * Tra hồ sơ khi BGH lập khoản thu, dùng chung cho biểu mẫu và thao tác lưu.
+   * @param {string} code Mã học sinh.
+   * @returns {Promise<object>} Họ tên và lớp trong hồ sơ đang hoạt động.
+   * @throws {Error} Khi không tìm thấy học sinh.
+   */
+  async lookupTuitionStudent(code) {
+    const studentCode = String(code ?? '').trim().toUpperCase();
+    const student = await this.studentRepo.findByStudentCode(studentCode);
+    if (!student) throw Object.assign(new Error('Không tìm thấy hồ sơ học sinh theo mã đã nhập.'), { statusCode: 404 });
+    return { studentCode, studentName: student.full_name ?? student.fullName,
+      className: student.class_name ?? student.className ?? null };
   }
 
   /**
@@ -205,23 +205,14 @@ export class TuitionService {
       throw new Error('Số tiền đã nộp (amountPaid) không hợp lệ.');
     }
 
-    // Tự động tra cứu họ tên và lớp từ StudentRepository nếu người dùng chưa nhập
-    let studentName = payload.studentName ?? payload.student_name ?? null;
-    let className = payload.className ?? payload.class_name ?? null;
-    if ((!studentName || !className) && this.studentRepo?.findByStudentCode) {
-      const student = await this.studentRepo.findByStudentCode(studentCode);
-      if (student) {
-        studentName = studentName || student.full_name || student.fullName || null;
-        className = className || student.class_name || student.className || null;
-      }
-    }
+    const { studentName, className } = await this.lookupTuitionStudent(studentCode);
 
     const dueDate = validateTuitionDueDate(payload.dueDate ?? payload.due_date);
 
     const entity = new Tuition({
       studentCode,
       studentName: studentName || studentCode,
-      className: className || '—',
+      className,
       itemName: String(payload.itemName ?? payload.item_name ?? 'Học phí học kỳ').trim(),
       semester: String(payload.semester || 'HK1').trim(),
       schoolYear: String(payload.schoolYear ?? payload.school_year ?? '2024-2025').trim(),
@@ -286,10 +277,12 @@ export class TuitionService {
     const dueDate = validateTuitionDueDate(rawDeadline);
     const { status } = new Tuition({ amountDue, amountPaid, dueDate });
 
+    // Khi chuyển khoản thu sang mã khác, lấy lại thông tin từ hồ sơ tương ứng.
+    const profile = studentCode !== existing.studentCode ? await this.lookupTuitionStudent(studentCode) : null;
     const updated = await this.tuitionRepo.updateDetails(id, {
       studentCode,
-      studentName: payload.studentName ?? payload.student_name ?? existing.studentName,
-      className: payload.className ?? payload.class_name ?? existing.className,
+      studentName: profile ? profile.studentName : payload.studentName ?? payload.student_name ?? existing.studentName,
+      className: profile ? profile.className : payload.className ?? payload.class_name ?? existing.className,
       semester: payload.semester ?? existing.semester ?? 'HK1',
       schoolYear: payload.schoolYear ?? payload.school_year ?? existing.schoolYear ?? '2024-2025',
       itemName: payload.itemName ?? payload.item_name ?? existing.itemName,

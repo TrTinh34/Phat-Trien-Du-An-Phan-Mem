@@ -399,6 +399,8 @@ describe('F. Tuition CRUD & Bulk Import Tests (KAN-160 / PBI-43)', () => {
       tuitionRepo: {
         save: async (entity) => ({ ...entity, id: ++nextId }),
       },
+      // Dòng hợp lệ phải có hồ sơ thật tương ứng trong kho học sinh của ca kiểm thử.
+      studentRepo: { findByStudentCode: async code => code === 'HS020' ? { full_name: 'Học sinh thử', class_name: '10A1' } : null },
       paymentRepo: {},
       unitOfWorkFactory: createMockUnitOfWork,
     });

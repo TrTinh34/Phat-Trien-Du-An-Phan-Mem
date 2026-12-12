@@ -91,7 +91,7 @@ export class GradeBookService {
     }
 
     if (currentUser.role === 'PH' && this.parentStudentRepo) {
-      return await this.parentStudentRepo.findPrimaryStudentCodeByParentUserId(currentUser.id);
+      return await this.parentStudentRepo.findPrimaryStudentCodeByParentUserId(currentUser.id, currentUser.authorizedStudentCode ?? null);
     }
 
     return null;

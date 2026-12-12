@@ -228,9 +228,10 @@ export class StudentRepository {
    * @param {Object} s - Dữ liệu học sinh mới
    * @returns {Promise<Object>} Bản ghi học sinh sau khi lưu
    */
-  async create(s) {
+  async create(s, db = null) {
     const normalizedStatus = normalizeStudentStatus(s.status);
-    const res = await query(
+    // Giao dịch tạo học sinh kèm liên kết dùng cùng client và không fallback.
+    const res = await (db ? db.query.bind(db) : query)(
       `INSERT INTO students (student_code, full_name, gender, dob, class_name, parent_name, parent_phone, gpa, academic_rank, conduct_rank, status, avatar)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
       [s.studentCode, s.fullName, s.gender, s.dob || s.dateOfBirth, s.className, s.parentName, s.parentPhone, s.gpa, s.academicRank, s.conductRank || s.conduct_rank || 'Tốt', normalizedStatus, s.avatar || null]

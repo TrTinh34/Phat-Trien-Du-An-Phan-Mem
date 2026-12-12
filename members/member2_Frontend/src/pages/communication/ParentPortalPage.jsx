@@ -23,6 +23,7 @@
 // Cập nhật 12/12/2026 (Codex): hạn đóng và công nợ trên cổng phụ huynh.
 import { formatTuitionDueDate, tuitionStatusKey, tuitionStatuses } from '../../utils/tuitionDisplay.js';
 import { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   fetchGradeBook,
   fetchTuitions,
@@ -32,35 +33,6 @@ import {
 import { apiClient } from '../../api/client.js';
 import { exportTuitionReceiptPDF } from '../../utils/exportEngine.js';
 import VietQrPaymentModal from '../../components/VietQrPaymentModal.jsx';
-
-const DEFAULT_TUITION = [
-  { id: 'T1', name: 'Học phí chính khóa (HK1)', amount: 1500000, status: 'paid' },
-  { id: 'T2', name: 'Tiền quản lý bán trú & Ăn trưa', amount: 800000, status: 'unpaid' },
-  { id: 'T3', name: 'Bảo hiểm Y tế bắt buộc', amount: 560000, status: 'paid' },
-  { id: 'T4', name: 'Quỹ khuyến học & Cơ sở vật chất', amount: 300000, status: 'unpaid' },
-];
-
-function getStudentCode() {
-  try {
-    const raw = localStorage.getItem('user') || localStorage.getItem('htqllh_auth');
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      const u = parsed?.user ?? parsed;
-      // Nếu user có studentCode rõ ràng
-      if (u?.studentCode) return u.studentCode;
-      // Nếu username là phụ huynh ph.hs0001 hoặc ph001 -> trích xuất mã học sinh con
-      const username = u?.username || '';
-      const match = username.match(/hs0*(\d+)/i);
-      if (match) {
-        const num = parseInt(match[1], 10);
-        return `HS${String(num).padStart(3, '0')}`;
-      }
-      if (username === 'ph001' || username.includes('001')) return 'HS001';
-      return u?.username ?? 'HS001';
-    }
-  } catch { /* ignore */ }
-  return 'HS001';
-}
 
 // ─── Helpers cho tab "Rèn luyện" (KAN-177) ───────────────────────────────────
 
@@ -98,18 +70,63 @@ function conductTypeText(recordType) {
   return recordType === 'VIOLATION' ? 'Vi phạm' : 'Khen thưởng';
 }
 
+/**
+ * Đọc danh sách con từ API và hủy cây giao diện cũ khi đổi học sinh.
+ * @returns {React.ReactElement} Bộ chọn và hồ sơ đang xem.
+ */
 export default function ParentPortalPage() {
-  // Student info
-  const studentCode = getStudentCode();
-  const userRaw = (() => {
-    try {
-      const raw = localStorage.getItem('user') || localStorage.getItem('htqllh_auth');
-      const p = JSON.parse(raw);
-      return p?.user ?? p;
-    } catch { return null; }
-  })();
-  const studentName  = userRaw?.fullName ?? userRaw?.name ?? 'Nguyễn Thị Ánh';
-  const studentClass = userRaw?.className ?? '10A1';
+  const [children, setChildren] = useState([]);
+  // URL giữ lựa chọn khi tải lại hoặc đi tới/lùi. API vẫn quyết định quyền xem.
+  const [params, setParams] = useSearchParams();
+  const selected = params.get('student') ?? children[0]?.studentCode ?? '';
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    apiClient('/parents/me/students').then(({ data }) => {
+      if (!active) return;
+      setChildren(data);
+      setError('');
+    }).catch((err) => { if (active) { setChildren([]); setError(err.message); } })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [revision]);
+  useEffect(() => {
+    // Quay lại tab sau khi BGH cập nhật quan hệ: đọc lại quyền trước khi hiện hồ sơ.
+    const validate = () => setRevision((n) => n + 1);
+    window.addEventListener('focus', validate);
+    return () => window.removeEventListener('focus', validate);
+  }, []);
+  const child = children.find((student) => student.studentCode === selected);
+  if (loading) return <p role="status">Đang tải học sinh liên kết…</p>;
+  if (error || !child) return <div className="rounded-xl border bg-white p-5">
+    <p role={error ? 'alert' : 'status'}>{error || 'Tài khoản của bạn chưa được cấp quyền truy cập thông tin học sinh. Vui lòng liên hệ nhà trường để được hỗ trợ.'}</p>
+    <button type="button" className="mt-2 text-[#004ac6]" onClick={() => setRevision((n) => n + 1)}>Kiểm tra lại</button>
+    {children.length > 0 && <button type="button" className="ml-3 text-[#004ac6]" onClick={() => setParams({})}>Xem học sinh còn quyền truy cập</button>}
+  </div>;
+  return <div className="space-y-4">
+    <label className="inline-flex flex-wrap items-center gap-2 rounded-xl border bg-white p-3 text-sm font-semibold">
+      Học sinh đang xem
+      <select value={selected} onChange={(event) => setParams({ student: event.target.value })} className="rounded-lg border p-2">
+        {children.map((student) => <option key={student.studentCode} value={student.studentCode}>
+          {student.studentName} · {student.studentCode} · {student.className}
+        </option>)}
+      </select>
+    </label>
+    <button type="button" className="ml-3 text-sm text-[#004ac6]" onClick={() => setRevision((n) => n + 1)}>Tải lại quyền truy cập</button>
+    <ParentStudentPortal key={selected} child={child} />
+  </div>;
+}
+
+/**
+ * Hiển thị dữ liệu riêng của học sinh được API cấp quyền.
+ * @param {Object} props - Học sinh đang xem.
+ * @returns {React.ReactElement} Cổng phụ huynh theo học sinh.
+ */
+function ParentStudentPortal({ child }) {
+  const { studentCode, studentName, className: studentClass, gvcnName } = child;
 
   // States
   const [activeTab, setActiveTab] = useState('contact');
@@ -150,7 +167,7 @@ export default function ParentPortalPage() {
   // UC-PAR-04: Fetch grades
   useEffect(() => {
     setGradesLoading(true);
-    fetchGradeBook()
+    fetchGradeBook(studentCode)
       .then((data) => {
         if (Array.isArray(data) && data.length > 0) {
           // Normalize snake_case (DB) → camelCase (UI)
@@ -352,7 +369,7 @@ export default function ParentPortalPage() {
             Cổng Sổ Liên Lạc Điện Tử &amp; Quản Lý Học Phí
           </h1>
           <p className="text-body-sm text-[#64748b] mt-0.5">
-            Học sinh: <strong className="text-[#0f172a]">{studentName}</strong> ({studentCode}) · Lớp {studentClass} · GVCN: Lê Minh Châu
+            Học sinh: <strong className="text-[#0f172a]">{studentName}</strong> ({studentCode}) · Lớp {studentClass} · GVCN: {gvcnName || '—'}
           </p>
         </div>
         <button

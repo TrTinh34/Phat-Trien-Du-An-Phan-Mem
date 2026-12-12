@@ -28,6 +28,8 @@ const TimetablePage = lazy(() => import('../pages/schedule/TimetablePage.jsx'));
 
 // Communication & Parent Portal pages
 const ParentCommunicationPage = lazy(() => import('../pages/communication/ParentCommunicationPage.jsx'));
+// Cập nhật 12/12/2026: màn hình quản lý PH dành cho BGH.
+const ParentManagementPage = lazy(() => import('../pages/parents/ParentManagementPage.jsx'));
 const ParentPortalPage = lazy(() => import('../pages/communication/ParentPortalPage.jsx'));
 
 // BGH pages
@@ -127,6 +129,7 @@ export default function AppRouter() {
             <Route path={ROUTES.BGH_ATTENDANCE} element={<BGHAttendanceMonitorPage />} />
             <Route path={ROUTES.BGH_SCHEDULE_ADMIN} element={<ScheduleAdminPage />} />
             <Route path={ROUTES.BGH_REPORTS} element={<BGHReportCenterPage />} />
+            <Route path={ROUTES.BGH_PARENTS} element={<ParentManagementPage />} />
             <Route path={ROUTES.BGH_TUITION} element={<BGHTuitionPage />} />
             <Route path={ROUTES.BGH_SETTINGS} element={<SystemSettingsPage />} />
             <Route path={ROUTES.BGH_AUDIT_LOGS} element={<AuditLogsPage />} />

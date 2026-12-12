@@ -15,6 +15,8 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+// Cập nhật 12/12/2026: tích hợp chọn phụ huynh trong hồ sơ và tạo học sinh.
+import { apiClient as parentApi } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import StatusBadge from '../../components/shared/StatusBadge.jsx';
 import Modal from '../../components/shared/Modal.jsx';
@@ -245,6 +247,37 @@ function Pagination({ page, totalPages, total, limit, onPageChange }) {
  * Modal biểu mẫu Thêm/Sửa học sinh.
  */
 function StudentFormModal({ isOpen, mode, student, classes, onClose, onSubmit }) {
+  const { role } = useAuth();
+  const [parentMode, setParentMode] = useState('');
+  const [parentQuery, setParentQuery] = useState('');
+  const [parentChoices, setParentChoices] = useState([]);
+  const [parentIds, setParentIds] = useState([]);
+  const [parentInfo, setParentInfo] = useState({ fullName: '', username: '', email: '', password: '' });
+  const [parentRows, setParentRows] = useState([]);
+  const [parentError, setParentError] = useState('');
+  const [relationship, setRelationship] = useState('Phụ huynh');
+  const [canView, setCanView] = useState(true);
+  const [primary, setPrimary] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setParentMode(''); setParentQuery(''); setParentChoices([]); setParentRows([]); setParentError('');
+    setParentIds([]); setParentInfo({ fullName: '', username: '', email: '', password: '' });
+    setRelationship('Phụ huynh'); setCanView(true); setPrimary(false);
+  }, [isOpen, student?.id]);
+
+  useEffect(() => {
+    if (!isOpen || (role !== 'BGH' && role !== 'GVCN')) return;
+    const url = mode === 'edit' && student?.id ? '/students/' + encodeURIComponent(student.id) + '/parents'
+      : role === 'BGH' && parentMode === 'existing' ? '/parents?' + new URLSearchParams({ search: parentQuery, status: 'active' }) : null;
+    if (!url) return;
+    let live = true;
+    parentApi(url).then(({ data }) => {
+      if (live) { setParentError(''); if (mode === 'edit') setParentRows(data); else setParentChoices(data.rows); }
+    }).catch((error) => { if (live) setParentError(error.message); });
+    return () => { live = false; };
+  }, [isOpen, mode, student?.id, role, parentMode, parentQuery]);
+
   const [form, setForm] = useState({
     studentCode: '', fullName: '', gender: 'Nam', dob: '',
     className: '', parentName: '', parentPhone: '', status: 'active',
@@ -287,6 +320,9 @@ function StudentFormModal({ isOpen, mode, student, classes, onClose, onSubmit })
 
   async function handleSubmit(e) {
     e.preventDefault();
+    if (mode !== 'edit' && parentMode === 'existing' && !parentIds.length) {
+      setFormError('Chọn ít nhất một phụ huynh hoặc chọn Liên kết sau.'); return;
+    }
     const err = validate(); if (err) { setFormError(err); return; }
     setSubmitting(true); setFormError(null);
     try {
@@ -294,6 +330,10 @@ function StudentFormModal({ isOpen, mode, student, classes, onClose, onSubmit })
         studentCode: form.studentCode.trim(), fullName: form.fullName.trim(),
         gender: form.gender, dob: form.dob, className: form.className,
         parentName: form.parentName.trim(), parentPhone: form.parentPhone.trim(), status: form.status,
+        ...(mode !== 'edit' && role === 'BGH' && parentMode ? { parentAssociation: {
+          relationship, canViewRecords: canView, isPrimaryContact: primary,
+          ...(parentMode === 'existing' ? { parentIds } : { newParent: parentInfo }),
+        } } : {}),
         ...(mode === 'edit' && student?.version != null ? { version: student.version } : {}),
       });
       onClose();
@@ -353,6 +393,48 @@ function StudentFormModal({ isOpen, mode, student, classes, onClose, onSubmit })
               <option value="active">Đang học</option><option value="inactive">Nghỉ học</option>
             </select>
           </div>
+        {(role === 'BGH' || (role === 'GVCN' && mode === 'edit')) && <section className="space-y-2 rounded-lg border p-3 text-sm">
+          <h3 className="font-semibold">Phụ huynh &amp; Người giám hộ</h3>
+          {parentError && <p role="alert" className="text-red-700">{parentError}</p>}
+          {mode === 'edit' ? <>
+            {parentRows.map((parent) => <div key={parent.id}>
+              {parent.full_name} · {parent.email || '—'} · {parent.relationship}
+              {parent.is_primary_contact ? ' · Liên hệ chính' : ''}
+              {parent.deleted_at ? ' · Đã hủy' : parent.can_view_records ? ' · Được xem hồ sơ' : ' · Tắt quyền xem'}
+            </div>)}
+            {!parentRows.length && !parentError && <p>Chưa có liên kết.</p>}
+            {role === 'BGH' && <a className="text-[#004ac6] underline" href={'/parents?student=' + encodeURIComponent(student?.id ?? '')}>Quản lý liên kết</a>}
+          </> : <>
+            <label>Phương án liên kết<select className={inputCls} value={parentMode} onChange={(e) => setParentMode(e.target.value)}>
+              <option value="">Liên kết sau</option><option value="existing">Phụ huynh đã có</option><option value="new">Tạo phụ huynh mới</option>
+            </select></label>
+            {parentMode === 'existing' && <>
+              <label>Tìm phụ huynh<input className={inputCls} value={parentQuery} onChange={(e) => setParentQuery(e.target.value)} /></label>
+              <div className="max-h-32 overflow-auto">{parentChoices.map((parent) => <label className="block" key={parent.id}>
+                <input type="checkbox" checked={parentIds.includes(parent.id)} onChange={(e) => {
+                  const selected = e.target.checked;
+                  setPrimary(false);
+                  setParentIds((ids) => selected ? [...ids, parent.id] : ids.filter((id) => id !== parent.id));
+                }} /> {parent.full_name} · {parent.username}
+              </label>)}</div>
+            </>}
+            {parentMode === 'new' && [['fullName','Tên phụ huynh'],['username','Tên tài khoản'],['email','Email'],['password','Mật khẩu cấp riêng']].map(([key,label]) => (
+              <label className="block" key={key}>{label}<input required className={inputCls}
+                type={key === 'password' ? 'password' : key === 'email' ? 'email' : 'text'}
+                minLength={key === 'password' ? 12 : undefined} value={parentInfo[key]}
+                onChange={(e) => setParentInfo({ ...parentInfo, [key]: e.target.value })} /></label>
+            ))}
+            {parentMode && <>
+              <label>Quan hệ<select className={inputCls} value={relationship} onChange={(e) => setRelationship(e.target.value)}>
+                {['Phụ huynh','Cha','Mẹ','Người giám hộ','Ông','Bà','Anh/Chị','Khác'].map((item) => <option key={item}>{item}</option>)}
+              </select></label>
+              <label className="block"><input type="checkbox" checked={canView} onChange={(e) => setCanView(e.target.checked)} /> Quyền xem hồ sơ</label>
+              <label className="block"><input type="checkbox" checked={primary} disabled={parentMode === 'existing' && parentIds.length !== 1}
+                onChange={(e) => setPrimary(e.target.checked)} /> Liên hệ chính</label>
+            </>}
+          </>}
+        </section>}
+
           <div>
             <label htmlFor="parentName" className="block text-label-sm font-medium text-[#334155] mb-1">Họ tên phụ huynh</label>
             <input id="parentName" name="parentName" type="text" value={form.parentName}

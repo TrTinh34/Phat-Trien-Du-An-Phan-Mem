@@ -33,6 +33,7 @@ import {
   parseTuitionImportFile,
 } from '../../utils/exportEngine.js';
 import VietQrPaymentModal from '../../components/VietQrPaymentModal.jsx';
+import { apiClient } from '../../api/client.js';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -210,6 +211,26 @@ export default function BGHTuitionPage() {
     amountPaid: '0',
   });
 
+  const [lookupMessage, setLookupMessage] = useState('');
+  // Chờ gõ xong mã và bỏ kết quả đã cũ nếu người dùng đổi mã hoặc đóng form.
+  useEffect(() => {
+    const code = formData.studentCode.trim().toUpperCase();
+    if (!isCrudModalOpen || editingRecord || !code) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const { data } = await apiClient('/tuition/student/' + encodeURIComponent(code));
+        if (active) {
+          setFormData(prev => ({ ...prev, studentName: data.studentName, className: data.className ?? '' }));
+          setLookupMessage(data.studentName);
+        }
+      } catch (err) {
+        if (active) setLookupMessage(err.message || 'Không thể tra hồ sơ học sinh.');
+      }
+    }, 300);
+    return () => { active = false; clearTimeout(timer); };
+  }, [formData.studentCode, editingRecord, isCrudModalOpen]);
+
   // State Modal Import Excel hàng loạt
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [importRows, setImportRows] = useState([]);
@@ -316,6 +337,7 @@ export default function BGHTuitionPage() {
    * Mở modal thêm khoản thu học phí mới
    */
   const handleOpenCreateModal = () => {
+    setLookupMessage('');
     setEditingRecord(null);
     setCrudError('');
     setFormData({
@@ -921,7 +943,10 @@ export default function BGHTuitionPage() {
                     required
                     placeholder="VD: HS001"
                     value={formData.studentCode}
-                    onChange={(e) => setFormData({ ...formData, studentCode: e.target.value })}
+                    onChange={(e) => {
+                      setLookupMessage('');
+                      setFormData({ ...formData, studentCode: e.target.value, studentName: '', className: '' });
+                    }}
                     className="w-full border border-[#cbd5e1] rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-[#004ac6]"
                   />
                 </div>
@@ -929,7 +954,8 @@ export default function BGHTuitionPage() {
                   <label className="block text-xs font-semibold text-[#475569] mb-1">Lớp</label>
                   <input
                     type="text"
-                    placeholder="VD: 10A1 (tự tra nếu trống)"
+                    placeholder="Lớp theo hồ sơ học sinh"
+                    readOnly={!editingRecord}
                     value={formData.className}
                     onChange={(e) => setFormData({ ...formData, className: e.target.value })}
                     className="w-full border border-[#cbd5e1] rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-[#004ac6]"
@@ -938,7 +964,8 @@ export default function BGHTuitionPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#475569] mb-1">Tên khoản thu *</label>
+                  {!editingRecord && lookupMessage && <p role="status" className="mb-2 text-sm">{lookupMessage}</p>}
+                  <label className="block text-xs font-semibold text-[#475569] mb-1">Tên khoản thu *</label>
                 <input
                   type="text"
                   required

@@ -53,9 +53,9 @@ export class LeaveRequestService {
    * @param {number} parentUserId - ID người dùng phụ huynh
    * @returns {Promise<Object|null>}
    */
-  async _resolveStudentForParent(parentUserId) {
+  async _resolveStudentForParent(parentUserId, studentCode) {
     if (!parentUserId || !this.parentStudentRepo) return null;
-    return await this.parentStudentRepo.findPrimaryStudentByParentUserId(parentUserId);
+    return await this.parentStudentRepo.findPrimaryStudentByParentUserId(parentUserId, studentCode);
   }
 
   /**
@@ -69,7 +69,9 @@ export class LeaveRequestService {
 
     // Bước 1: Nếu người gửi là Phụ huynh (có parentUserId), tự động lấy thông tin con em liên kết
     if (payload.parentUserId) {
-      const student = await this._resolveStudentForParent(payload.parentUserId);
+      const student = await this._resolveStudentForParent(payload.parentUserId, payload.studentCode);
+      // Từ chối ngay nếu quan hệ đã bị thu hồi sau bước xác thực.
+      if (!student) throw new Error('Phụ huynh không có quyền gửi đơn cho học sinh này.');
       if (student) {
         payload.studentCode = student.student_code;
         payload.studentName = student.full_name;

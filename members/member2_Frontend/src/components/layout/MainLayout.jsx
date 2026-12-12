@@ -38,6 +38,8 @@ const PAGE_TITLES = {
   [ROUTES.PARENT_COMMUNICATION]: 'Sổ liên lạc & Duyệt đơn phép',
   [ROUTES.BGH_REPORTS]:          'Trung tâm báo cáo thống kê',
   [ROUTES.BGH_SETTINGS]:         'Cài đặt hệ thống & Phân quyền',
+  // Cập nhật 12/12/2026: tiêu đề trang quản lý PH.
+  [ROUTES.BGH_PARENTS]:          'Quản lý phụ huynh',
   [ROUTES.BGH_TUITION]:          'Quản lý học phí',
   [ROUTES.BGH_AUDIT_LOGS]:       'Nhật ký Kiểm toán',
   [ROUTES.NOTIFICATIONS]:        'Thông báo nhà trường',
@@ -84,7 +86,7 @@ export default function MainLayout() {
         />
         <div className="flex flex-col flex-1 overflow-hidden">
           <Header title={pageTitle} />
-          <main className="flex-1 overflow-auto p-gutter-lg bg-[#f8fafc]">
+          <main className="flex-1 overflow-auto p-gutter-lg bg-[#f8fafc]" style={{ paddingBottom: '5rem' }}>
             <Outlet />
           </main>
         </div>

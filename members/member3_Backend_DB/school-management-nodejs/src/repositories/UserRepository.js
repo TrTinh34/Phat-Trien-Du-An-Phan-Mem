@@ -177,8 +177,10 @@ export class UserRepository {
       `SELECT u.email, u.full_name
        FROM users u
        JOIN parent_students ps ON ps.parent_user_id = u.id
-       WHERE ps.student_code = $1 AND u.email IS NOT NULL AND u.email <> ''
-       LIMIT 1`,
+       JOIN students s ON s.student_code = ps.student_code AND s.deleted_at IS NULL
+       WHERE ps.student_code = $1 AND ps.deleted_at IS NULL AND ps.can_view_records
+         AND u.role = 'PH' AND u.is_active AND u.email IS NOT NULL AND u.email <> ''
+       ORDER BY ps.is_primary_contact DESC, u.id LIMIT 1`,
       [studentCode]
     );
     if (res && res.rows) return res.rows[0] || null;

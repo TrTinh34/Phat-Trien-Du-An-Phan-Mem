@@ -519,6 +519,34 @@ export async function initDatabaseSchema() {
         UNIQUE (parent_user_id, student_code)
       );
 
+      -- Quản lý phụ huynh trên public, bổ sung quyền và lịch sử thu hồi liên kết.
+      ALTER TABLE parent_students
+        ADD COLUMN IF NOT EXISTS is_primary_contact BOOLEAN NOT NULL DEFAULT FALSE,
+        ADD COLUMN IF NOT EXISTS can_view_records BOOLEAN NOT NULL DEFAULT TRUE,
+        ADD COLUMN IF NOT EXISTS created_by INT REFERENCES users(id) ON DELETE SET NULL,
+        ADD COLUMN IF NOT EXISTS updated_by INT REFERENCES users(id) ON DELETE SET NULL,
+        ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS deleted_by INT REFERENCES users(id) ON DELETE SET NULL;
+      CREATE INDEX IF NOT EXISTS idx_parent_students_active_student
+        ON parent_students(student_code) WHERE deleted_at IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_parent_students_primary
+        ON parent_students(student_code) WHERE deleted_at IS NULL AND is_primary_contact;
+
+      -- Chỉ chấp nhận role PH cho liên kết mới hoặc khi thay tài khoản trên liên kết.
+      CREATE OR REPLACE FUNCTION require_parent_student_role() RETURNS trigger
+      LANGUAGE plpgsql AS $parent_role$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM users WHERE id = NEW.parent_user_id AND role = 'PH') THEN
+          RAISE EXCEPTION 'Tài khoản liên kết phải có role PH' USING ERRCODE = '23514';
+        END IF;
+        RETURN NEW;
+      END;
+      $parent_role$;
+      CREATE OR REPLACE TRIGGER trg_parent_student_role
+        BEFORE INSERT OR UPDATE OF parent_user_id ON parent_students
+        FOR EACH ROW EXECUTE FUNCTION require_parent_student_role();
+
       -- 9. BẢNG GIAO DỊCH THANH TOÁN HỌC PHÍ (PAYMENTS & AUDIT RECONCILIATION)
       CREATE TABLE IF NOT EXISTS payments (
         id SERIAL PRIMARY KEY,
@@ -572,17 +600,7 @@ export async function initDatabaseSchema() {
       WHERE from_role = 'bgh' AND (conversation_type IS NULL OR conversation_type != 'BGH');
     `);
 
-    try {
-      await pool.query(`
-        INSERT INTO parent_students (parent_user_id, student_code, relationship)
-        SELECT u.id, 'HS001', 'Phụ huynh'
-        FROM users u
-        WHERE u.username = 'ph.hs0001'
-        ON CONFLICT (parent_user_id, student_code) DO NOTHING;
-      `);
-    } catch (parentRelErr) {
-      console.warn('[DB INIT] parent_students backfill warning:', parentRelErr.message);
-    }
+
   } catch (err) {
     console.error('[DB INIT ERROR] Không thể khởi tạo schema PostgreSQL:', err.message);
     throw err;

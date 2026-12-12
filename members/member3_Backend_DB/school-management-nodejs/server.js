@@ -105,6 +105,10 @@ import { ExamService } from './src/services/ExamService.js';
 import { ExamController } from './src/controllers/ExamController.js';
 import { ConductRecordController } from './src/controllers/ConductRecordController.js';
 import { ConductRecordService } from './src/services/ConductRecordService.js';
+// Cập nhật 12/12/2026 (Codex): quản trị liên kết và giới hạn phạm vi dữ liệu PH.
+import { createParentScope } from './src/middleware/parentScope.js';
+import { ParentManagementRepository } from './src/repositories/ParentManagementRepository.js';
+import { createParentManagementRouter } from './src/controllers/ParentManagementController.js';
 import { createAuthenticateToken } from './src/middleware/authMiddleware.js';
 import { createResolveGvcnClass } from './src/middleware/dataAccessMiddleware.js';
 import { forgotPasswordLimiter, resetPasswordLimiter } from './src/middleware/rateLimiters.js';
@@ -205,7 +209,9 @@ const auditLogService = new AuditLogService({ auditLogger: AuditLogger });
 const aiAssistantService = new AiAssistantService();
 
 // Bước C: Khởi tạo các Middleware & Bộ Điều Khiển HTTP (Controllers)
-const authenticateToken = createAuthenticateToken({ userRepo });
+const authenticateToken = createAuthenticateToken({ userRepo,
+  parentScope: createParentScope({ parentStudentRepo, paymentRepo, tuitionRepo }),
+});
 const resolveGvcnClass = createResolveGvcnClass({ classRepo });
 
 // D?ng chung repository d?ng instance cho c?c route ???c gh?p t? upstream.
@@ -214,7 +220,8 @@ const conductRecordService = new ConductRecordService({ conductRecordRepo: Condu
 const examController = new ExamController({ studentService, examService });
 const conductRecordController = new ConductRecordController({ studentService, conductRecordService });
 const authController = new AuthController({ authService, passwordResetService });
-const studentController = new StudentController({ studentService });
+const parentManagement = new ParentManagementRepository();
+const studentController = new StudentController({ studentService, studentRepo, parentManagement });
 const closureController = new ClosureController({ closureService });
 const gradeBookController = new GradeBookController({ gradeBookService });
 const attendanceController = new AttendanceController({ attendanceService });
@@ -311,7 +318,7 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Student-Code'],
 }));
 
 app.use(express.json({
@@ -404,6 +411,10 @@ const sensitiveWriteLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+app.use('/api', createParentManagementRouter({
+  management: parentManagement, parentStudentRepo, authenticateToken, resolveGvcnClass,
+}));
+
 // 2. Students Routes
 app.get('/api/students', authenticateToken, resolveGvcnClass, (req, res) => studentController.getStudentsPaginated(req, res));
 app.post('/api/students/promote', sensitiveWriteLimiter, authenticateToken, requireBGH, (req, res) => studentController.promoteStudents(req, res));
@@ -446,6 +457,15 @@ app.put('/api/leave-requests/:id/approve', authenticateToken, authorizeRoles('BG
 
 // 7. Tuition & VietQR Payment Routes (SD-04 & PBI-43 CRUD/Import)
 app.get('/api/tuition', authenticateToken, authorizeRoles('BGH', 'PH', 'HS'), (req, res) => tuitionController.getTuitions(req, res));
+// Chỉ BGH được tra thông tin tối thiểu của học sinh để lập khoản thu.
+app.get('/api/tuition/student/:code', authenticateToken, requireBGH, async (req, res, next) => {
+  try {
+    res.json({ data: await tuitionService.lookupTuitionStudent(req.params.code) });
+  } catch (error) {
+    if (error.statusCode === 404) return res.status(404).json({ message: error.message });
+    next(error);
+  }
+});
 app.post('/api/tuition', sensitiveWriteLimiter, authenticateToken, requireBGH, (req, res) => tuitionController.createTuition(req, res));
 app.post('/api/tuition/import', sensitiveWriteLimiter, authenticateToken, requireBGH, (req, res) => tuitionController.importTuitions(req, res));
 app.put('/api/tuition/:id', sensitiveWriteLimiter, authenticateToken, requireBGH, (req, res) => tuitionController.updateTuition(req, res));

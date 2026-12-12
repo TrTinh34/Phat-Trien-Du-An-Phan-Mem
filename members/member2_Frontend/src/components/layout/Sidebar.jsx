@@ -36,6 +36,8 @@ const ROLE_NAV_GROUPS = {
       title: 'HỌC VỤ & ĐÀO TẠO',
       items: [
         { label: 'Hồ sơ Học sinh & Lớp',    icon: 'groups',          path: ROUTES.STUDENTS },
+        // Cập nhật 12/12/2026: liên kết quản trị PH cho BGH.
+        { label: 'Quản lý phụ huynh', icon: 'family_restroom', path: ROUTES.BGH_PARENTS },
         { label: 'Sổ điểm điện tử',         icon: 'grade',           path: ROUTES.GRADEBOOK,          moduleId: 'gradebook' },
         { label: 'Giám sát chuyên cần',      icon: 'monitoring',      path: ROUTES.BGH_ATTENDANCE,     moduleId: 'attendance' },
         { label: 'Xếp thời khóa biểu',      icon: 'edit_calendar',   path: ROUTES.BGH_SCHEDULE_ADMIN, moduleId: 'schedule' },

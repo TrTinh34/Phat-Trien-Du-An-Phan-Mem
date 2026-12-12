@@ -156,7 +156,15 @@ export class NotificationRepository {
    * @param {number|string} id
    * @returns {Promise<Object|null>}
    */
-  async markRead(id) {
+  async markRead(id, recipient = null) {
+    // Xác minh người nhận ngay trong UPDATE để yêu cầu HTTP chỉ sửa được thông báo của phiên.
+    if (recipient) {
+      const result = await queryStrict(
+        'UPDATE notifications SET read_at = NOW() WHERE id = $1 AND ($2 = ANY(recipients) OR $3 = ANY(recipients)) RETURNING id',
+        [id, recipient.username, recipient.role]
+      );
+      return result.rows[0] ?? null;
+    }
     // Thử PostgreSQL
     try {
       const res = await queryStrict(

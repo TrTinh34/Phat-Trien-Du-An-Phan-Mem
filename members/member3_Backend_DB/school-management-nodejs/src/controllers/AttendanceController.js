@@ -16,12 +16,42 @@
  */
 export class AttendanceController {
   /**
+   * Tra cảnh báo chuyên cần theo năm học.
+   * @param {Object} req - Yêu cầu HTTP.
+   * @param {Object} res - Phản hồi HTTP.
+   * @param {Function} next - Chuyển lỗi cho Express.
+   * @returns {Promise<unknown>} Kết quả của thao tác.
+   */
+  async warnings(req, res, next) {
+    try {
+      const schoolYear = req.query.schoolYear;
+      if (schoolYear != null && (typeof schoolYear !== 'string' || !/^\d{4}-\d{4}$/.test(schoolYear)))
+        return res.status(400).json({ message: 'Năm học không hợp lệ.' });
+      const className = req.user.role === 'GVCN' ? req.gvcnClassName : undefined;
+      const studentCode = req.ownStudent?.student_code ?? req.parentStudent?.studentCode;
+      return res.json(await this.attendanceService.findAnnualWarnings({ schoolYear, className, studentCode }));
+    } catch (error) { return next(error); }
+  }
+
+  /**
+   * Đọc điểm danh theo hồ sơ được phép.
+   * @param {Object} req - Yêu cầu HTTP.
+   * @param {Object} res - Phản hồi HTTP.
+   * @param {Function} next - Chuyển lỗi cho Express.
+   * @returns {Promise<unknown>} Kết quả của thao tác.
+   */
+  async getOwnAttendance(req, res, next) {
+    try {
+      return res.json(await this.attendanceService.getAttendance({ studentCode: req.ownStudent?.student_code ?? req.parentStudent.studentCode }));
+    } catch (error) { return next(error); }
+  }
+
+  /**
    * Khởi tạo AttendanceController với AttendanceService tiêm qua Constructor DI
    * @param {Object} deps - Phụ thuộc được tiêm vào
    * @param {Object} deps.attendanceService - Dịch vụ nghiệp vụ chuyên cần
    */
-  constructor({ attendanceService, studentRepo }) {
-    this.studentRepo = studentRepo;
+  constructor({ attendanceService }) {
     this.attendanceService = attendanceService;
   }
 
@@ -110,28 +140,16 @@ export class AttendanceController {
         return res.status(400).json({ success: false, message: 'Không có dữ liệu điểm danh để lưu.' });
       }
 
-      // Đối chiếu từng mã với lớp thật trước khi ghi bất kỳ dòng nào của lô.
-      if (req.user?.role !== 'BGH') {
-        const homeroom = req.user?.role === 'GVCN';
-        const classes = homeroom ? [req.gvcnClassName] : req.teachingClasses ?? [];
-        for (const item of records) {
-          const period = Number(item.period ?? 0);
-          const cls = item.className || item.class_name;
-          if (!cls || !classes.includes(cls) || !Number.isInteger(period) ||
-              (homeroom ? period !== 0 : period < 1 || period > 10))
-            return res.status(403).json({ message: 'Lớp hoặc tiết điểm danh ngoài phạm vi.' });
-          const student = await this.studentRepo.findByStudentCode(item.studentCode || item.student_code);
-          if (!student || (student.class_name ?? student.className) !== cls)
-            return res.status(403).json({ message: 'Học sinh không thuộc lớp điểm danh.' });
-        }
-      }
-      const saved = await this.attendanceService.saveAllAttendance(records);
+      const saved = await this.attendanceService.saveForScope(records, {
+        role: req.user?.role, gvcnClassName: req.gvcnClassName, teachingClasses: req.teachingClasses,
+      });
       return res.json({
         success: true,
         message: `Đã lưu ${saved.length} bản ghi điểm danh thành công!`,
         count: saved.length,
       });
     } catch (err) {
+      if (err.statusCode === 403) return res.status(403).json({ message: err.message });
       return res.status(400).json({ success: false, message: err.message });
     }
   }

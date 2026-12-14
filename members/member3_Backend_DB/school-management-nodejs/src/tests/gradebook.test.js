@@ -17,7 +17,7 @@
  *   - Kiểm tra tính nguyên tử của giao dịch Unit of Work (ACID Transaction).
  * ==============================================================================
  */
-import { pool } from '../config/db.js';
+import { createAcademicTermService } from '../services/AcademicTermService.js';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { AuditLogger } from '../utils/AuditLogger.js';
@@ -451,14 +451,12 @@ describe('H. Môn học Đánh giá bằng Nhận xét (Đ/CĐ) – KAN-150', ()
 // TESTS – I. Đơn phúc khảo điểm PostgreSQL & Duyệt đơn (KAN-163 / PBI-46)
 // ============================================================
 describe('I. Đơn phúc khảo điểm (grade_review_requests) – KAN-163', () => {
-  it('submitReviewRequest lưu đơn qua GradeReviewRequestRepository và trả về trạng thái PENDING', async (context) => {
-    // Cô lập PostgreSQL trong kiểm thử đơn vị, dùng HK2 để phát hiện mặc định HK1.
-    context.mock.method(pool, 'query', async (sql) => {
-      assert.match(sql, /FROM academic_terms WHERE is_current/);
-      return { rows: [{ semester: 'HK2', school_year: '2030-2031' }] };
-    });
+  it('submitReviewRequest lưu đơn qua GradeReviewRequestRepository và trả về trạng thái PENDING', async () => {
+    // Giả lập cổng đọc kỳ thay cho kết nối PostgreSQL trong kiểm thử đơn vị.
+    const terms = { current: async () => ({ semester: 'HK2', schoolYear: '2030-2031' }) };
     let createdPayload = null;
     const service = new GradeBookService({
+      resolveTerm: createAcademicTermService({ terms }).resolve,
       gradeBookRepo: {},
       gradeReviewRequestRepo: {
         create: async (data) => {

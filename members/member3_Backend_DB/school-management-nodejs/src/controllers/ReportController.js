@@ -16,14 +16,15 @@
 /**
  * Lớp ReportController - Xử lý các điểm cuối HTTP báo cáo thống kê của Ban Giám Hiệu
  */
-import { resolveAcademicTerm } from '../utils/academicTerm.js';
 export class ReportController {
   /**
    * Khởi tạo ReportController với ReportService tiêm qua Constructor DI
    * @param {Object} deps - Phụ thuộc được tiêm vào
    * @param {Object} deps.reportService - Dịch vụ báo cáo và phê duyệt sổ điểm
+   * @param {Object} deps.termService - Dịch vụ xác định học kỳ.
    */
-  constructor({ reportService }) {
+  constructor({ reportService, termService }) {
+    this.termService = termService;
     this.reportService = reportService;
   }
 
@@ -35,7 +36,7 @@ export class ReportController {
    */
   async getReportData(req, res) {
     try {
-      const { semester, schoolYear } = await resolveAcademicTerm(req.query);
+      const { semester, schoolYear } = await this.termService.resolve(req.query);
       const data = await this.reportService.getReportData(semester, schoolYear);
       return res.json({ success: true, ...data });
     } catch (err) {

@@ -16,6 +16,7 @@
  * ==============================================================================
  */
 
+import { findCurrentTerm } from './AcademicTermRepository.js';
 import { resolveAcademicTerm } from '../utils/academicTerm.js';
 import { querySafe as query } from '../config/db.js';
 
@@ -57,7 +58,7 @@ export class GradeReviewRequestRepository {
    * @returns {Promise<Object>} Bản ghi đơn phúc khảo vừa tạo
    */
   async create({ studentCode, subjectName, semester, schoolYear, reason = '', currentScore = null }) {
-    ({ semester, schoolYear } = await resolveAcademicTerm({ semester, schoolYear }));
+    ({ semester, schoolYear } = await resolveAcademicTerm({ semester, schoolYear }, findCurrentTerm));
     // Câu truy vấn SQL tham số hóa ($1..$6) thêm đơn phúc khảo mới với trạng thái mặc định PENDING
     const sql = `INSERT INTO grade_review_requests (student_code, subject_name, semester, school_year, reason, current_score, status)
                  VALUES ($1, $2, $3, $4, $5, $6, 'PENDING')

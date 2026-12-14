@@ -44,6 +44,20 @@ let memUsers = [
  * Truy cập hồ sơ tài khoản, thông tin xác thực và liên kết người dùng.
  */
 export class UserRepository {
+  /**
+   * Tra học sinh theo mã liên kết tài khoản.
+   * @param {number} userId - Mã tài khoản đã xác thực.
+   * @returns {Promise<Object|null>} Kết quả của thao tác.
+   * @throws {Error} Khi xử lý dữ liệu thất bại.
+   */
+  async ownStudent(userId) {
+    // $1 chỉ nhận mã tài khoản từ phiên đã xác thực.
+    const { rows } = await strictQuery(`SELECT s.id, s.student_code, s.full_name, s.class_name FROM users u
+      JOIN students s ON s.student_code=COALESCE(u.student_profile_code,upper(u.username))
+      WHERE u.id=$1 AND s.deleted_at IS NULL`, [userId]);
+    return rows[0] ?? null;
+  }
+
   async findByUsername(username) {
     const res = await query('SELECT * FROM users WHERE username = $1', [username]);
     if (res && res.rows) return res.rows[0] || null;

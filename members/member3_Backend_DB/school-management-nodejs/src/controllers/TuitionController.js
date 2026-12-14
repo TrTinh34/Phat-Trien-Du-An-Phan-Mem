@@ -21,6 +21,22 @@ import crypto from 'crypto';
  */
 export class TuitionController {
   /**
+   * Tra cứu học sinh để lập khoản thu.
+   * @param {Object} req - Yêu cầu HTTP.
+   * @param {Object} res - Phản hồi HTTP.
+   * @param {Function} next - Chuyển lỗi cho Express.
+   * @returns {Promise<unknown>} Kết quả của thao tác.
+   */
+  async lookupStudent(req, res, next) {
+    try {
+      res.json({ data: await this.tuitionService.lookupTuitionStudent(req.params.code) });
+    } catch (error) {
+      if (error.statusCode === 404) return res.status(404).json({ message: error.message });
+      next(error);
+    }
+  }
+
+  /**
    * Khởi tạo TuitionController với TuitionService được tiêm qua Constructor DI
    * @param {Object} deps - Phụ thuộc được tiêm vào
    * @param {Object} deps.tuitionService - Dịch vụ nghiệp vụ học phí

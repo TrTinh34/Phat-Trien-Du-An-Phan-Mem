@@ -1,18 +1,14 @@
-/** Tầng HTTP và lắp ráp Express. Cập nhật các luồng KAN liên quan, Nhóm HTQLLH / Codex, 13/12/2026. */
-/**
- * API quản lý phụ huynh tại tầng HTTP. Tác giả: Nhóm HTQLLH / Codex, 12/12/2026.
+/** Tầng HTTP kiểm tra vai trò và chuyển yêu cầu phụ huynh sang dịch vụ.
+ * Tác giả cập nhật: Nhóm HTQLLH / Codex, 14/12/2026.
  */
-import { Router } from 'express';
-import { parentError } from '../repositories/ParentManagementRepository.js';
+import { businessError as parentError } from '../domain/businessError.js';
 
 /**
- * Nối kho tài khoản và quyền xác thực theo từng endpoint.
- * @param {Object} deps - Kho quản lý, kho quyền và middleware xác thực.
- * @returns {import('express').Router} Router cho các tuyến /api.
+ * Tầng HTTP kiểm tra vai trò và chuyển yêu cầu phụ huynh sang dịch vụ.
+ * @param {Object} deps - Các phụ thuộc do server.js cung cấp.
+ * @returns {Object} Kết quả của thao tác.
  */
-export function createParentManagementRouter({ management, parentStudentRepo, authenticateToken, resolveGvcnClass }) {
-  const router = Router();
-
+export function createParentManagementController({ parentService }) {
   /**
    * Kiểm tra vai trò và chuẩn hóa lỗi PostgreSQL.
    * @param {Array<string>} roles - Vai trò được phép.
@@ -39,39 +35,6 @@ export function createParentManagementRouter({ management, parentStudentRepo, au
     }
   };
   const admin = ['BGH'];
-  // Cổng phụ huynh dùng chung truy vấn danh sách con theo tài khoản phiên.
-  router.get(['/parents/me/students', '/parent/children'], authenticateToken,
-    handle(['PH'], (req) => parentStudentRepo.findStudentsByParentUserId(req.user.id)));
-  router.get('/parents/statistics', authenticateToken, handle(admin, () => management.statistics()));
-  for (const [path, preview] of [['preview', true], ['confirm', false]]) {
-    router.post('/parents/import/' + path, authenticateToken,
-      handle(admin, (req, _id, actor) => management.importLinks(req.body?.rows, actor, preview)));
-  }
-  router.get('/parents', authenticateToken, handle(admin, (req) => management.list(req.query)));
-  router.post('/parents', authenticateToken, handle(admin, (req, _id, actor) => management.create(req.body ?? {}, actor), 201));
-  router.get('/parents/:id', authenticateToken, handle(admin, (_req, id) => management.account(id)));
-  router.patch('/parents/:id', authenticateToken,
-    handle(admin, (req, id, actor) => management.update(id, { fullName: req.body?.fullName,
-      ...(Object.hasOwn(req.body ?? {}, 'email') ? { email: req.body.email } : {}) }, actor)));
-  router.patch('/parents/:id/status', authenticateToken, handle(admin, (req, id, actor) => {
-    if (typeof req.body?.isActive !== 'boolean') parentError(400, 'Chọn trạng thái hợp lệ.');
-    return management.update(id, { isActive: req.body.isActive }, actor);
-  }));
-  router.get(['/parents/:id/students', '/parent-students/:id'], authenticateToken, handle(admin, (_req, id) => management.links(id)));
-  router.post(['/parents/:id/students', '/parent-students/:id'], authenticateToken, handle(admin, (req, id, actor) =>
-    management.transaction((db) => management.linkBatch(db, id, req.body?.links, actor)), 201));
-  for (const [method, suffix, mode] of [['patch', '', 'edit'], ['delete', '', 'unlink'], ['post', '/restore', 'restore']]) {
-    router[method](['/parents/:id/students/:code' + suffix, '/parent-students/:id/:code' + suffix], authenticateToken,
-      handle(admin, (req, id, actor) => management.transaction((db) =>
-        management.changeLink(db, id, req.params.code, req.body ?? {}, mode, actor))));
-  }
-  router.get('/students/:code/parents', authenticateToken, resolveGvcnClass,
-    handle(['BGH', 'GVCN'], (req) => {
-      if (req.user.role === 'GVCN' && (!req.gvcnClassName || req.gvcnClassName === '__NO_CLASS__')) {
-        parentError(403, 'Giáo viên chưa được phân công chủ nhiệm.');
-      }
-      return management.parentsOf(req.params.code, req.user.role === 'GVCN' ? req.gvcnClassName : null);
-    }));
   /**
    * Kiểm tra ID phụ huynh ở hai tuyến tương thích không có tham số đường dẫn.
    * @param {unknown} raw - ID nhập từ truy vấn hoặc thân yêu cầu.
@@ -84,10 +47,29 @@ export function createParentManagementRouter({ management, parentStudentRepo, au
       parentError(400, 'ID phụ huynh không hợp lệ.');
     return id;
   }
-  router.get('/parent-students', authenticateToken, handle(admin, (req) =>
-    management.links(parentId(req.query.parentUserId))));
-  router.post('/parent-students', authenticateToken, handle(admin, (req, _id, actor) =>
-    management.transaction((db) => management.linkBatch(db, parentId(req.body?.parentUserId),
-      req.body?.links ?? [req.body ?? {}], actor)), 201));
-  return router;
+
+  const change = mode => handle(admin, (req, id, actor) =>
+    parentService.change(id, req.params.code, req.body ?? {}, mode, actor));
+  const importRows = preview => handle(admin, (req, _id, actor) =>
+    parentService.importLinks(req.body?.rows, actor, preview));
+  return {
+    children: handle(['PH'], req => parentService.children(req.user.id)),
+    statistics: handle(admin, () => parentService.statistics()),
+    preview: importRows(true),
+    confirm: importRows(false),
+    list: handle(admin, req => parentService.list(req.query)),
+    create: handle(admin, (req, _id, actor) => parentService.create(req.body ?? {}, actor), 201),
+    account: handle(admin, (_req, id) => parentService.account(id)),
+    update: handle(admin, (req, id, actor) => parentService.update(id, req.body ?? {}, actor)),
+    status: handle(admin, (req, id, actor) => parentService.status(id, req.body?.isActive, actor)),
+    links: handle(admin, (_req, id) => parentService.links(id)),
+    link: handle(admin, (req, id, actor) => parentService.link(id, req.body?.links, actor), 201),
+    edit: change('edit'),
+    unlink: change('unlink'),
+    restore: change('restore'),
+    parentsOf: handle(['BGH', 'GVCN'], req => parentService.parentsOf(req.params.code, req.user.role, req.gvcnClassName)),
+    legacyLinks: handle(admin, req => parentService.links(parentId(req.query.parentUserId))),
+    legacyLink: handle(admin, (req, _id, actor) => parentService.link(parentId(req.body?.parentUserId),
+      req.body?.links ?? [req.body ?? {}], actor), 201),
+  };
 }

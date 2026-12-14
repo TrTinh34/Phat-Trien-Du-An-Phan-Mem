@@ -27,6 +27,16 @@ const JWT_EXPIRES_IN = '24h';
  */
 export class AuthService {
   /**
+   * Thu hồi phiên theo phiên bản token đã xác thực.
+   * @param {Object} user - Tài khoản đang đăng xuất.
+   * @returns {Promise<unknown>} Kết quả của thao tác.
+   * @throws {Error} Khi xử lý dữ liệu thất bại.
+   */
+  logout(user) {
+    return this.userRepo.revokeSessions(user.id, user.tv ?? 0);
+  }
+
+  /**
    * Khởi tạo AuthService với các Repository tiêm qua Constructor DI
    * @param {Object} deps - Các phụ thuộc nghiệp vụ
    * @param {Object} deps.userRepo - Kho lưu trữ người dùng

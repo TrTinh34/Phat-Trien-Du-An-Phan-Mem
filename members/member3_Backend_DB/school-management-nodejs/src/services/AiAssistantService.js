@@ -15,13 +15,22 @@
  */
 export class AiAssistantService {
   /**
+   * Tiêm bộ điều hợp AI, cho phép chạy ngoại tuyến.
+   * @param {Object} deps - Nguồn trả lời bên ngoài nếu có.
+   * @returns {AiAssistantService} Kết quả của thao tác.
+   */
+  constructor({ askProvider } = {}) {
+    this.askProvider = askProvider;
+  }
+
+  /**
    * Trả lời câu hỏi quy chế hoặc gợi ý nhận xét học bạ dựa trên Gemini API (nếu có GEMINI_API_KEY)
    * hoặc bộ quy tắc Thông tư 22 tích hợp sẵn.
    * @async
    * @param {Object} params
    * @param {string} params.prompt - Câu hỏi hoặc yêu cầu gợi ý nhận xét
    * @param {Object} [params.studentContext] - Thông tin điểm/hạnh kiểm học sinh (tùy chọn)
-   * @returns {Promise<{ reply: string, provider: 'gemini'|'tt22-rule-engine' }>}
+   * @returns {Promise<{ reply: string, provider: 'groq'|'gemini'|'tt22-rule-engine' }>}
    */
   async askAssistant({ prompt, studentContext = null }) {
     const cleanPrompt = String(prompt || '').trim();
@@ -36,63 +45,8 @@ export class AiAssistantService {
       'Trả lời ngắn gọn, rõ ràng bằng tiếng Việt thuần (không dùng LaTeX phức tạp).';
     const contextText = studentContext ? `\nDữ liệu ngữ cảnh: ${JSON.stringify(studentContext)}` : '';
 
-    // 1. Ưu tiên Groq API nếu có GROQ_API_KEY (tốc độ phản hồi cực nhanh qua OpenAI-compatible endpoint)
-    const groqKey = process.env.GROQ_API_KEY;
-    if (groqKey) {
-      try {
-        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${groqKey}`,
-          },
-          body: JSON.stringify({
-            model: process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
-            messages: [
-              { role: 'system', content: systemPrompt },
-              { role: 'user', content: `${cleanPrompt}${contextText}` },
-            ],
-            temperature: 0.4,
-            max_tokens: 600,
-          }),
-        });
-        if (res.ok) {
-          const json = await res.json();
-          const reply = json?.choices?.[0]?.message?.content?.trim();
-          if (reply) {
-            return { reply, provider: 'groq' };
-          }
-        }
-      } catch {
-        // Fallback sang Gemini hoặc TT22 Rule Engine nếu Groq lỗi mạng/rate-limit
-      }
-    }
-
-    // 2. Dự phòng Gemini API nếu có GEMINI_API_KEY
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (apiKey) {
-      try {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: `${systemPrompt}\n${cleanPrompt}${contextText}` }] }],
-            }),
-          }
-        );
-        if (res.ok) {
-          const json = await res.json();
-          const reply = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (reply) {
-            return { reply, provider: 'gemini' };
-          }
-        }
-      } catch {
-        // Fallback sang TT22 Rule Engine
-      }
-    }
+    const reply = await this.askProvider?.({ systemPrompt, cleanPrompt, contextText });
+    if (reply) return reply;
 
     // Fallback quy tắc Thông tư 22 khi chưa cấu hình GEMINI_API_KEY
     const lower = cleanPrompt.toLowerCase();

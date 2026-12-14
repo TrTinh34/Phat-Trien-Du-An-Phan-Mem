@@ -15,6 +15,16 @@
  */
 export class ClassController {
   /**
+   * Ánh xạ lớp được phân công về định dạng API.
+   * @param {Object} req - Yêu cầu đã giới hạn theo giáo viên.
+   * @param {Object} res - Phản hồi HTTP.
+   * @returns {Object} Kết quả của thao tác.
+   */
+  teaching(req, res) {
+    return res.json(req.teachingClasses.map(class_name => ({ class_name })));
+  }
+
+  /**
    * Khởi tạo ClassController với ClassService tiêm qua Constructor DI
    * @param {Object} deps - Phụ thuộc được tiêm vào
    * @param {Object} deps.classService - Dịch vụ nghiệp vụ lớp học

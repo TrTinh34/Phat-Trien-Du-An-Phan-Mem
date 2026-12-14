@@ -2,43 +2,12 @@
  * Quy trình phúc khảo và giao dịch PostgreSQL, tầng Data Access.
  * Tác giả: Nhóm HTQLLH / Codex. Cập nhật 13/12/2026.
  */
+import { businessError as rejectReview } from '../domain/businessError.js';
 import { pool } from '../config/db.js';
 import { normalizeGradeSemester, normalizeSubjectKey } from '../domain/gradeIdentity.js';
-import { GradeBookService } from '../services/GradeBookService.js';
+import { calculateTBM } from '../domain/grading.js';
 
-export const SCORE_FIELDS = [
-  'score_oral', 'score_oral_2', 'score_15m', 'score_15m_2',
-  'score_1hour', 'score_mid_term', 'score_final_term',
-];
-
-/**
- * Ngắt thao tác với mã HTTP nghiệp vụ.
- * @param {number} statusCode - Mã HTTP.
- * @param {string} message - Thông báo cho giao diện.
- * @throws {Error} Lỗi nghiệp vụ.
- */
-export function rejectReview(statusCode, message) {
-  throw Object.assign(new Error(message), { statusCode });
-}
-
-/**
- * Chuẩn hóa điểm, giữ nguyên điểm 0 và hỗ trợ trường tùy chọn.
- * @param {unknown} input - Giá trị điểm ở giao diện.
- * @param {boolean} optional - Cho phép bỏ trống.
- * @returns {number|null} Điểm một chữ số thập phân.
- * @throws {Error} Khi điểm nằm ngoài khoảng hợp lệ.
- */
-function score(input, optional = false) {
-  if (input == null || (typeof input === 'string' && !input.trim())) {
-    if (optional) return null;
-    rejectReview(400, 'Vui lòng nhập điểm.');
-  }
-  const value = Number(input);
-  if (!['string', 'number'].includes(typeof input) || !Number.isFinite(value) || value < 0 || value > 10) {
-    rejectReview(400, 'Điểm phải nằm trong khoảng từ 0 đến 10.');
-  }
-  return Math.round(value * 10) / 10;
-}
+import { assertReviewTransition, score, SCORE_FIELDS } from '../domain/gradeReview.js';
 
 /** Kho dữ liệu phúc khảo. Lỗi PostgreSQL được trả về để người dùng có thể thử lại. */
 export class GradeReviewWorkflowRepository {
@@ -252,23 +221,8 @@ export class GradeReviewWorkflowRepository {
          WHERE r.id = $1 FOR UPDATE OF r`, [id],
       );
       if (!row) rejectReview(404, 'Không tìm thấy đơn thuộc đợt phúc khảo.');
-      const isTeacher = ['GV', 'GVCN'].includes(user.role);
-      const isGrader = isTeacher && Number(row.grader_id) === Number(user.id);
-      // Giáo viên quyết định phải được giao đúng đơn và độc lập với cả hai người chấm.
-      const independentReviewer = isTeacher && Number(row.reviewer_user_id) === Number(user.id)
-        && !isGrader && Number(row.original_grader_id) !== Number(user.id);
-      const allowed = data.action === 'grade' ? isGrader
-        : user.role === 'BGH' || (independentReviewer && ['publish', 'reject'].includes(data.action));
-      if (!allowed) {
-        rejectReview(403, 'Bạn không được xử lý đơn phúc khảo này.');
-      }
-      const transitions = {
-        assign: ['PENDING'], grade: ['ASSIGNED'], publish: ['GRADED'],
-        reject: user.role === 'BGH' ? ['PENDING', 'GRADED'] : ['GRADED'],
-      };
-      if (!Object.hasOwn(transitions, data.action) || !transitions[data.action].includes(row.workflow_state)) {
-        rejectReview(409, 'Đơn không ở bước xử lý phù hợp.');
-      }
+      // Kiểm tra sau FOR UPDATE để hai người duyệt không thể cùng chuyển một bước.
+      assertReviewTransition(row, user, data);
 
       let next = row.workflow_state;
       let finalScore = null;
@@ -369,7 +323,7 @@ export class GradeReviewWorkflowRepository {
       rejectReview(409, 'Điểm gốc đã thay đổi. Cần đối soát trước khi công bố.');
     }
     if (finalScore === Number(row.current_score)) return null;
-    const revised = GradeBookService.calculateTBM({ ...grade, [row.score_field]: finalScore }, 'SCORE');
+    const revised = calculateTBM({ ...grade, [row.score_field]: finalScore }, 'SCORE');
     // Tên cột nội suy chỉ lấy từ danh sách cố định, giá trị nghiệp vụ dùng tham số SQL.
     await db.query(
       `UPDATE grade_books SET ${row.score_field}=$2, average_score=$3,

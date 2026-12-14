@@ -18,14 +18,52 @@
  * Lớp AttendanceService - Điều phối nghiệp vụ chuyên cần học sinh
  */
 export class AttendanceService {
+  /**
+   * Kiểm tra toàn bộ phạm vi trước khi lưu lô điểm danh.
+   * @param {Object[]} records - Các lượt đã chuẩn hóa.
+   * @param {Object} scope - Vai trò và lớp được cấp quyền.
+   * @returns {Promise<Object[]>} Kết quả của thao tác.
+   * @throws {Error} Khi lớp, tiết hoặc học sinh ngoài phạm vi hoặc lưu thất bại.
+   */
+  async saveForScope(records, { role, gvcnClassName, teachingClasses }) {
+    // Đối chiếu từng mã với lớp thật trước khi ghi bất kỳ dòng nào của lô.
+    if (role !== 'BGH') {
+      const homeroom = role === 'GVCN';
+      const classes = homeroom ? [gvcnClassName] : teachingClasses ?? [];
+      for (const item of records) {
+        const period = Number(item.period ?? 0);
+        const cls = item.className || item.class_name;
+        if (!cls || !classes.includes(cls) || !Number.isInteger(period) ||
+            (homeroom ? period !== 0 : period < 1 || period > 10))
+          throw Object.assign(new Error('Lớp hoặc tiết điểm danh ngoài phạm vi.'), { statusCode: 403 });
+        const student = await this.studentRepo.findByStudentCode(item.studentCode || item.student_code);
+        if (!student || (student.class_name ?? student.className) !== cls)
+          throw Object.assign(new Error('Học sinh không thuộc lớp điểm danh.'), { statusCode: 403 });
+      }
+    }
+    return this.saveAllAttendance(records);
+  }
+
+  /**
+   * Lấy cảnh báo theo phạm vi đã xác định.
+   * @param {Object} filter - Năm học và phạm vi lớp hoặc học sinh.
+   * @returns {Promise<Object[]>} Kết quả của thao tác.
+   * @throws {Error} Khi xử lý dữ liệu thất bại.
+   */
+  findAnnualWarnings(filter) {
+    return this.attendanceRepo.findAnnualWarnings(filter);
+  }
+
   static ATTENDANCE_THRESHOLD = 80;
 
   /**
    * Khởi tạo AttendanceService với AttendanceRepository tiêm qua Constructor DI
    * @param {Object} deps - Phụ thuộc nghiệp vụ
    * @param {Object} deps.attendanceRepo - Kho dữ liệu điểm danh
+   * @param {Object} deps.studentRepo - Kho đối chiếu lớp của học sinh khi lưu.
    */
-  constructor({ attendanceRepo } = {}) {
+  constructor({ attendanceRepo, studentRepo } = {}) {
+    this.studentRepo = studentRepo;
     this.attendanceRepo = attendanceRepo;
   }
 

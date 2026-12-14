@@ -27,6 +27,20 @@ const RESET_TOKEN_REGEX = /^[a-f0-9]{64}$/;
  */
 export class AuthController {
   /**
+   * Kết thúc phiên đăng nhập.
+   * @param {Object} req - Yêu cầu HTTP.
+   * @param {Object} res - Phản hồi HTTP.
+   * @param {Function} next - Chuyển lỗi cho Express.
+   * @returns {Promise<unknown>} Kết quả của thao tác.
+   */
+  async logout(req, res, next) {
+    try {
+      await this.authService.logout(req.user);
+      return res.sendStatus(204);
+    } catch (error) { return next(error); }
+  }
+
+  /**
    * Khởi tạo AuthController với AuthService và PasswordResetService tiêm qua Constructor DI
    * @param {Object} deps - Các phụ thuộc dịch vụ
    * @param {Object} deps.authService - Dịch vụ xác thực & hồ sơ cá nhân

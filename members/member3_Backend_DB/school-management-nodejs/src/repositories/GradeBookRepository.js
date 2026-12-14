@@ -20,6 +20,7 @@
  */
 
 // Cập nhật 12/12/2026 (Codex): đọc bảng điểm cá nhân theo năm và kỳ.
+import { findCurrentTerm } from './AcademicTermRepository.js';
 import { resolveAcademicTerm } from '../utils/academicTerm.js';
 import { normalizeGradeSemester, normalizeSubjectKey } from '../domain/gradeIdentity.js';
 import { querySafe as query, query as queryStrict } from '../config/db.js';
@@ -334,7 +335,7 @@ export class GradeBookRepository {
       throw Object.assign(new Error('GVCN chỉ được nhập điểm lớp chủ nhiệm của mình.'), { statusCode: 403 });
     }
     // Dùng cùng một kỳ cho kiểm tra phân công, khóa sổ và câu lệnh ghi.
-    gb = { ...gb, ...await resolveAcademicTerm(gb, run) };
+    gb = { ...gb, ...await resolveAcademicTerm(gb, () => findCurrentTerm(run)) };
     const year = gb.schoolYear;
     if (userContext?.role === 'GV') {
       // Khóa tiết phân công tới cuối giao dịch để BGH không thể đổi chủ tiết giữa lúc ghi điểm.
@@ -436,7 +437,7 @@ export class GradeBookRepository {
       return gb;
     }
 
-    const { schoolYear, semester } = await resolveAcademicTerm(gb, executeQuery);
+    const { schoolYear, semester } = await resolveAcademicTerm(gb, () => findCurrentTerm(executeQuery));
     // UPSERT theo Unique constraint (student_code, subject_name, class_name, semester, school_year)
     const res = await executeQuery(
       `INSERT INTO grade_books

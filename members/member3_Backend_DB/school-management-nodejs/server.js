@@ -18,11 +18,14 @@
  */
 
 import express from 'express';
-import { createAcademicTermRouter } from './src/controllers/AcademicTermController.js';
+import { AcademicTermRepository } from './src/repositories/AcademicTermRepository.js';
+import { createAcademicTermService } from './src/services/AcademicTermService.js';
+import { createAcademicTermController } from './src/controllers/AcademicTermController.js';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import rateLimit from 'express-rate-limit';
-import { initDatabaseSchema, query } from './src/config/db.js';
+import { createAccessScopeService } from './src/services/AccessScopeService.js';
+import { initDatabaseSchema } from './src/config/db.js';
 import { seedDemoData } from './src/seeders/dataInitializer.js';
 
 // ── 1. Nạp Tầng Hạ Tầng & Kho Dữ Liệu (Infrastructure & Repositories) ────────
@@ -31,6 +34,10 @@ import { AuditLogger } from './src/utils/AuditLogger.js';
 import { sendViaNodemailer } from './src/utils/nodemailerGateway.js';
 import { buildVietQrData } from './src/utils/vietQrHelper.js';
 import { uploadToBlobStorage } from './src/utils/blobStorage.js';
+import { createPlatformController } from './src/controllers/PlatformController.js';
+import { createDailyAlertService } from './src/services/DailyAlertService.js';
+import { checkCacheHealth } from './src/services/CacheHealthService.js';
+import { askProvider } from './src/utils/aiGateway.js';
 import { redisCache } from './src/utils/redisCache.js';
 import { AiAssistantService } from './src/services/AiAssistantService.js';
 
@@ -86,7 +93,8 @@ import { ClosureController } from './src/controllers/ClosureController.js';
 import { CommunicationController } from './src/controllers/CommunicationController.js';
 import { DashboardController } from './src/controllers/DashboardController.js';
 // Cập nhật 12/12/2026 (Codex): kết nối API phúc khảo theo đợt và phân công.
-import { createGradeReviewRouter } from './src/controllers/GradeReviewWorkflowController.js';
+import { createGradeReviewWorkflowService } from './src/services/GradeReviewWorkflowService.js';
+import { createGradeReviewWorkflowController } from './src/controllers/GradeReviewWorkflowController.js';
 import { GradeReviewWorkflowRepository } from './src/repositories/GradeReviewWorkflowRepository.js';
 import { GradeBookController } from './src/controllers/GradeBookController.js';
 import { LeaveRequestController } from './src/controllers/LeaveRequestController.js';
@@ -109,9 +117,10 @@ import { ConductRecordService } from './src/services/ConductRecordService.js';
 // Cập nhật 12/12/2026 (Codex): quản trị liên kết và giới hạn phạm vi dữ liệu PH.
 import { createParentScope } from './src/middleware/parentScope.js';
 import { ParentManagementRepository } from './src/repositories/ParentManagementRepository.js';
-import { createParentManagementRouter } from './src/controllers/ParentManagementController.js';
+import { createParentManagementService } from './src/services/ParentManagementService.js';
+import { createParentManagementController } from './src/controllers/ParentManagementController.js';
 import { createAuthenticateToken } from './src/middleware/authMiddleware.js';
-import { createResolveGvcnClass } from './src/middleware/dataAccessMiddleware.js';
+import { createResolveGvcnClass, createDataAccessMiddleware } from './src/middleware/dataAccessMiddleware.js';
 import { forgotPasswordLimiter, resetPasswordLimiter } from './src/middleware/rateLimiters.js';
 
 dotenv.config();
@@ -121,6 +130,9 @@ dotenv.config();
 // ==============================================================================
 
 // Bước A: Khởi tạo các Kho Dữ Liệu (Repositories) & Tiện Ích Hạ Tầng
+const terms = new AcademicTermRepository();
+const parentManagement = new ParentManagementRepository();
+const reviewRepository = new GradeReviewWorkflowRepository();
 const attendanceRepo = new AttendanceRepository();
 const classRepo = new ClassRepository();
 const closureRepo = new ClosureRepository();
@@ -146,6 +158,7 @@ const unitOfWorkFactory = () => new UnitOfWork();
 const emailGateway = new EmailService({ mailSender: sendViaNodemailer });
 
 // Bước B: Khởi tạo các Dịch Vụ Nghiệp Vụ (Services / Use Cases) và tiêm phụ thuộc
+const termService = createAcademicTermService({ terms });
 const notificationService = new NotificationService({ notificationRepo });
 const passwordResetService = new PasswordResetService({
   userRepo,
@@ -163,6 +176,7 @@ const studentService = new StudentService({
   auditLogger: AuditLogger,
 });
 const gradeBookService = new GradeBookService({
+  resolveTerm: termService.resolve,
   gradeBookRepo,
   studentRepo,
   subjectRepo,
@@ -176,13 +190,14 @@ const gradeBookService = new GradeBookService({
   gradeReviewRequestRepo,
 });
 const closureService = new ClosureService({ closureRepo, notificationService });
-const attendanceService = new AttendanceService({ attendanceRepo });
+const attendanceService = new AttendanceService({ attendanceRepo, studentRepo });
 const leaveRequestService = new LeaveRequestService({
   leaveRequestRepo,
   studentRepo,
   parentStudentRepo,
 });
 const tuitionService = new TuitionService({
+  resolveTerm: termService.resolve,
   tuitionRepo,
   paymentRepo,
   userRepo,
@@ -207,32 +222,45 @@ const communicationService = new CommunicationService({
   userRepo,
 });
 const auditLogService = new AuditLogService({ auditLogger: AuditLogger });
-const aiAssistantService = new AiAssistantService();
+const aiAssistantService = new AiAssistantService({ askProvider });
+
+const access = createAccessScopeService({
+  userRepo, scheduleRepo, leaveRequestRepo, classRepo, parentStudentRepo, tuitionRepo, paymentRepo,
+});
+const examService = new ExamService({ resolveTerm: termService.resolve, examRepo: ExamRepository });
+const conductRecordService = new ConductRecordService({ conductRecordRepo: ConductRecordRepository, studentRepo });
+const dailyAlerts = createDailyAlertService({ attendanceService, tuitionService, tuitionReminderService });
+const parentService = createParentManagementService({ management: parentManagement, parentStudentRepo, studentRepo });
+const reviewService = createGradeReviewWorkflowService({ repository: reviewRepository, gradeBookService });
 
 // Bước C: Khởi tạo các Middleware & Bộ Điều Khiển HTTP (Controllers)
-const authenticateToken = createAuthenticateToken({ userRepo,
-  parentScope: createParentScope({ parentStudentRepo, paymentRepo, tuitionRepo }),
+const authenticateToken = createAuthenticateToken({
+  access,
+  parentScope: createParentScope({ access }),
 });
-const resolveGvcnClass = createResolveGvcnClass({ classRepo });
-
-// D?ng chung repository d?ng instance cho c?c route ???c gh?p t? upstream.
-const examService = new ExamService({ examRepo: ExamRepository });
-const conductRecordService = new ConductRecordService({ conductRecordRepo: ConductRecordRepository, studentRepo });
+const resolveGvcnClass = createResolveGvcnClass({ access });
+const { resolveTeachingClasses, resolveOwnStudent, checkLeaveClass } = createDataAccessMiddleware({ access });
 const examController = new ExamController({ studentService, examService });
 const conductRecordController = new ConductRecordController({ studentService, conductRecordService });
+const platform = createPlatformController({
+  dailyAlerts, uploadToBlobStorage, aiAssistantService,
+  checkCache: () => checkCacheHealth(redisCache, process.env.UPSTASH_REDIS_REST_URL ? 'upstash-redis' : 'memory-ttl'),
+});
 const authController = new AuthController({ authService, passwordResetService });
-const parentManagement = new ParentManagementRepository();
-const studentController = new StudentController({ studentService, studentRepo, parentManagement });
+const termController = createAcademicTermController({ termService });
+const parents = createParentManagementController({ parentService });
+const reviews = createGradeReviewWorkflowController({ reviewService });
+const studentController = new StudentController({ studentService, parentService });
 const closureController = new ClosureController({ closureService });
-const gradeBookController = new GradeBookController({ gradeBookService });
-const attendanceController = new AttendanceController({ attendanceService, studentRepo });
+const gradeBookController = new GradeBookController({ gradeBookService, termService });
+const attendanceController = new AttendanceController({ attendanceService });
 const leaveRequestController = new LeaveRequestController({ leaveRequestService });
 const tuitionController = new TuitionController({ tuitionService });
 const classController = new ClassController({ classService });
 const subjectController = new SubjectController({ subjectService });
 const dashboardController = new DashboardController({ dashboardService, leaveRequestService });
 const scheduleController = new ScheduleController({ scheduleService });
-const reportController = new ReportController({ reportService });
+const reportController = new ReportController({ reportService, termService });
 const notificationController = new NotificationController({ notificationService });
 const userController = new UserController({ userService });
 const settingsController = new SettingsController({ settingsService });
@@ -372,21 +400,10 @@ app.use(apiRateLimiter);
 // ĐĂNG KÝ TUYẾN ĐƯỜNG RESTFUL API (DÙNG ARROW WRAPPER BẢO TOÀN `this` BINDING)
 // ==============================================================================
 
-app.get('/api/health', (req, res) => {
-  res.json({
-    status: 'UP',
-    service: 'HTQLLH Node.js Express Backend',
-    timestamp: new Date().toISOString(),
-  });
-});
+app.get('/api/health', platform.health);
 
 // 1. Auth Routes
-app.post('/api/auth/logout', authenticateToken, async (req, res, next) => {
-  try {
-    await userRepo.revokeSessions(req.user.id, req.user.tv ?? 0);
-    return res.sendStatus(204);
-  } catch (error) { return next(error); }
-});
+app.post('/api/auth/logout', authenticateToken, (req, res, next) => authController.logout(req, res, next));
 app.post('/api/auth/login', loginRateLimiter, (req, res) => authController.login(req, res));
 app.post('/api/auth/forgot-password', forgotPasswordLimiter, (req, res) => authController.forgotPassword(req, res));
 app.post('/api/auth/reset-password', resetPasswordLimiter, (req, res) => authController.resetPassword(req, res));
@@ -420,28 +437,30 @@ const sensitiveWriteLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-app.use('/api', createParentManagementRouter({
-  management: parentManagement, parentStudentRepo, authenticateToken, resolveGvcnClass,
-}));
+// Các tuyến tĩnh phải đứng trước /parents/:id để không bị hiểu nhầm là mã tài khoản.
+const parentRoutes = express.Router();
+parentRoutes.get(['/parents/me/students', '/parent/children'], authenticateToken, parents.children);
+parentRoutes.get('/parents/statistics', authenticateToken, parents.statistics);
+parentRoutes.post('/parents/import/preview', authenticateToken, parents.preview);
+parentRoutes.post('/parents/import/confirm', authenticateToken, parents.confirm);
+parentRoutes.get('/parents', authenticateToken, parents.list);
+parentRoutes.post('/parents', authenticateToken, parents.create);
+parentRoutes.get('/parents/:id', authenticateToken, parents.account);
+parentRoutes.patch('/parents/:id', authenticateToken, parents.update);
+parentRoutes.patch('/parents/:id/status', authenticateToken, parents.status);
+const linkPaths = ['/parents/:id/students', '/parent-students/:id'];
+const childPaths = ['/parents/:id/students/:code', '/parent-students/:id/:code'];
+parentRoutes.get(linkPaths, authenticateToken, parents.links);
+parentRoutes.post(linkPaths, authenticateToken, parents.link);
+parentRoutes.patch(childPaths, authenticateToken, parents.edit);
+parentRoutes.delete(childPaths, authenticateToken, parents.unlink);
+parentRoutes.post(childPaths.map(path => path + '/restore'), authenticateToken, parents.restore);
+parentRoutes.get('/students/:code/parents', authenticateToken, resolveGvcnClass, parents.parentsOf);
+parentRoutes.get('/parent-students', authenticateToken, parents.legacyLinks);
+parentRoutes.post('/parent-students', authenticateToken, parents.legacyLink);
+app.use('/api', parentRoutes);
 
 // 2. Students Routes
-/**
- * Giới hạn truy vấn của GVBM theo phân công cố định hoặc lịch của tuần hiện tại.
- * @param {import('express').Request} req - Yêu cầu đã xác thực.
- * @param {import('express').Response} res - Phản hồi HTTP.
- * @param {import('express').NextFunction} next - Chuyển quyền điều khiển hoặc lỗi truy vấn.
- * @returns {Promise<void>} Luồng tiếp tục sau khi xác định phạm vi lớp.
- */
-async function resolveTeachingClasses(req, res, next) {
-  if (req.user.role !== 'GV') return next();
-  try {
-    const { rows } = await query(`SELECT class_id FROM schedule_templates WHERE teacher_user_id=$1
-      UNION SELECT class_id FROM schedules WHERE teacher_user_id=$1
-      AND week_start=to_char(date_trunc('week',now() AT TIME ZONE 'Asia/Ho_Chi_Minh'),'YYYY-MM-DD')`, [req.user.id]);
-    req.teachingClasses = rows.map(row => row.class_id);
-    return next();
-  } catch (error) { return next(error); }
-}
 const staffRead = authorizeRoles('BGH','GVCN','GV');
 const homeroomWrite = authorizeRoles('BGH','GVCN');
 app.get('/api/students', authenticateToken, staffRead, resolveTeachingClasses, resolveGvcnClass, (req, res) => studentController.getStudentsPaginated(req, res));
@@ -459,13 +478,24 @@ app.get('/api/gradebook/closure', authenticateToken, (req, res) => closureContro
 app.post('/api/gradebook/closure/submit', authenticateToken, (req, res) => closureController.submitClosure(req, res));
 app.post('/api/gradebook/closure/request-unlock', authenticateToken, (req, res) => closureController.requestUnlock(req, res));
 
-app.use('/api/gradebook/reviews', createGradeReviewRouter({
-  authenticateToken, gradeBookService, repository: new GradeReviewWorkflowRepository(),
-}));
-// Tương thích đường dẫn phúc khảo trong backlog, giữ cùng quyền xử lý.
-app.use('/api/gradebook/review-requests', createGradeReviewRouter({
-  authenticateToken, gradeBookService, repository: new GradeReviewWorkflowRepository(), requestsOnly: true,
-}));
+// Dùng chung bộ xử lý và xác thực cho hai địa chỉ truy cập đơn phúc khảo.
+const reviewRoutes = express.Router();
+reviewRoutes.use(authenticateToken);
+reviewRoutes.get('/campaigns', reviews.campaigns);
+reviewRoutes.post('/campaigns', reviews.create);
+reviewRoutes.patch('/campaigns/:id/close', reviews.close);
+reviewRoutes.get('/graders', reviews.graders);
+reviewRoutes.get('/subjects', reviews.subjects);
+reviewRoutes.get('/requests', reviews.list);
+reviewRoutes.post('/requests', reviews.submit);
+reviewRoutes.patch('/requests/:id', reviews.advance);
+app.use('/api/gradebook/reviews', reviewRoutes);
+const legacyReviews = express.Router();
+legacyReviews.use(authenticateToken);
+legacyReviews.get('/', reviews.list);
+legacyReviews.post('/', reviews.submit);
+legacyReviews.patch('/:id', reviews.advance);
+app.use('/api/gradebook/review-requests', legacyReviews);
 
 // 4. GradeBook Routes
 app.get('/api/gradebook', authenticateToken, resolveGvcnClass, (req, res) => gradeBookController.getGradeBookPaginated(req, res));
@@ -479,77 +509,23 @@ app.post('/api/gradebook/unlock', authenticateToken, authorizeRoles('BGH', 'GVCN
 app.post('/api/gradebook/send-report-email', authenticateToken, authorizeRoles('BGH', 'GVCN'), (req, res) => gradeBookController.sendReportEmail(req, res));
 
 // 5. Attendance Routes
-/**
- * Tra hồ sơ học sinh từ mã liên kết với tài khoản đã xác thực.
- * @param {import('express').Request} req - Yêu cầu đã xác thực.
- * @param {import('express').Response} res - Phản hồi HTTP khi thiếu hồ sơ.
- * @param {import('express').NextFunction} next - Chuyển quyền điều khiển hoặc lỗi truy vấn.
- * @returns {Promise<void>} Hồ sơ được gắn vào yêu cầu trước khi tiếp tục.
- */
-async function resolveOwnStudent(req, res, next) {
-  if (req.user.role !== 'HS') return next();
-  try {
-    const { rows } = await query(`SELECT s.id, s.student_code, s.full_name, s.class_name FROM users u
-      JOIN students s ON s.student_code=COALESCE(u.student_profile_code,upper(u.username))
-      WHERE u.id=$1 AND s.deleted_at IS NULL`, [req.user.id]);
-    if (!rows.length) return res.status(403).json({ message: 'Tài khoản chưa được liên kết với hồ sơ học sinh.' });
-    req.ownStudent = rows[0];
-    return next();
-  } catch (error) { return next(error); }
-}
-app.get('/api/attendance/me', authenticateToken, authorizeRoles('HS','PH'), resolveOwnStudent, async (req,res,next) => {
-  try {
-    return res.json(await attendanceService.getAttendance({ studentCode: req.ownStudent?.student_code ?? req.parentStudent.studentCode }));
-  } catch (error) { return next(error); }
-});
+app.get('/api/attendance/me', authenticateToken, authorizeRoles('HS','PH'), resolveOwnStudent, (req, res, next) => attendanceController.getOwnAttendance(req, res, next));
 app.get('/api/attendance', authenticateToken, staffRead, resolveTeachingClasses, resolveGvcnClass, (req, res) => attendanceController.getAttendance(req, res));
 app.get('/api/attendance/summary', authenticateToken, homeroomWrite, resolveGvcnClass, (req, res) => attendanceController.getAttendanceSummary(req, res));
 // Cảnh báo BR-06 dùng mã học sinh của phiên hoặc phạm vi lớp đã phân công.
 app.get('/api/attendance/warnings', authenticateToken, authorizeRoles('BGH','GVCN','HS','PH'),
-  resolveOwnStudent, resolveGvcnClass, async (req, res, next) => {
-    try {
-      const schoolYear = req.query.schoolYear;
-      if (schoolYear != null && (typeof schoolYear !== 'string' || !/^\d{4}-\d{4}$/.test(schoolYear)))
-        return res.status(400).json({ message: 'Năm học không hợp lệ.' });
-      const className = req.user.role === 'GVCN' ? req.gvcnClassName : undefined;
-      const studentCode = req.ownStudent?.student_code ?? req.parentStudent?.studentCode;
-      return res.json(await attendanceRepo.findAnnualWarnings({ schoolYear, className, studentCode }));
-    } catch (error) { return next(error); }
-  });
+  resolveOwnStudent, resolveGvcnClass, (req, res, next) => attendanceController.warnings(req, res, next));
 app.post('/api/attendance/save', authenticateToken, staffRead, resolveTeachingClasses, resolveGvcnClass, (req, res) => attendanceController.saveAttendance(req, res));
 
 // 6. Leave Requests Routes
 app.get('/api/leave-requests', authenticateToken, authorizeRoles('BGH','GVCN','HS','PH'), resolveOwnStudent, resolveGvcnClass, (req, res) => leaveRequestController.getLeaveRequests(req, res));
 app.post('/api/leave-requests', authenticateToken, authorizeRoles('HS','PH'), resolveOwnStudent, (req, res) => leaveRequestController.submitLeaveRequest(req, res));
-/**
- * Đối chiếu lớp ghi trên đơn nghỉ với lớp đã phân công cho GVCN.
- * @param {import("express").Request} req - Yêu cầu có mã đơn và phạm vi lớp từ middleware.
- * @param {import("express").Response} res - Phản hồi HTTP khi đơn ngoài phạm vi.
- * @param {import("express").NextFunction} next - Chuyển tiếp khi được phép hoặc gặp lỗi truy vấn.
- * @returns {Promise<import("express").Response|void>} Phản hồi từ chối hoặc chuyển tiếp yêu cầu.
- */
-async function checkLeaveClass(req, res, next) {
-  if (req.user.role !== 'GVCN') return next();
-  try {
-    const row = await leaveRequestRepo.findById(req.params.id);
-    if (!row || !req.gvcnClassName || row.class_name !== req.gvcnClassName)
-      return res.status(403).json({ message: 'Đơn nghỉ ngoài phạm vi chủ nhiệm.' });
-    return next();
-  } catch (error) { return next(error); }
-}
 app.put('/api/leave-requests/:id/approve', authenticateToken, homeroomWrite, resolveGvcnClass, checkLeaveClass, (req, res) => leaveRequestController.approveLeaveRequest(req, res));
 
 // 7. Tuition & VietQR Payment Routes (SD-04 & PBI-43 CRUD/Import)
 app.get('/api/tuition', authenticateToken, authorizeRoles('BGH', 'PH', 'HS'), (req, res) => tuitionController.getTuitions(req, res));
 // Chỉ BGH được tra thông tin tối thiểu của học sinh để lập khoản thu.
-app.get('/api/tuition/student/:code', authenticateToken, requireBGH, async (req, res, next) => {
-  try {
-    res.json({ data: await tuitionService.lookupTuitionStudent(req.params.code) });
-  } catch (error) {
-    if (error.statusCode === 404) return res.status(404).json({ message: error.message });
-    next(error);
-  }
-});
+app.get('/api/tuition/student/:code', authenticateToken, requireBGH, (req, res, next) => tuitionController.lookupStudent(req, res, next));
 app.post('/api/tuition', sensitiveWriteLimiter, authenticateToken, requireBGH, (req, res) => tuitionController.createTuition(req, res));
 app.post('/api/tuition/import', sensitiveWriteLimiter, authenticateToken, requireBGH, (req, res) => tuitionController.importTuitions(req, res));
 app.put('/api/tuition/:id', sensitiveWriteLimiter, authenticateToken, requireBGH, (req, res) => tuitionController.updateTuition(req, res));
@@ -567,8 +543,7 @@ app.get('/api/tuition/sandbox-scan', authenticateToken, requireBGH, (req, res) =
 
 // 8. Classes & Subjects Routes
 // Bộ lọc điểm danh bộ môn chỉ hiển thị lớp đã phân công.
-app.get('/api/classes/teaching', authenticateToken, authorizeRoles('GV'), resolveTeachingClasses, (req, res) =>
-  res.json(req.teachingClasses.map(class_name => ({ class_name }))));
+app.get('/api/classes/teaching', authenticateToken, authorizeRoles('GV'), resolveTeachingClasses, (req, res) => classController.teaching(req, res));
 app.get('/api/classes', (req, res) => classController.getClasses(req, res));
 app.post('/api/classes', authenticateToken, requireBGH, (req, res) => classController.createClass(req, res));
 app.put('/api/classes/:id', authenticateToken, requireBGH, (req, res) => classController.updateClass(req, res));
@@ -581,26 +556,8 @@ app.put('/api/subjects/:id', authenticateToken, requireBGH, (req, res) => subjec
 app.delete('/api/subjects/:id', authenticateToken, requireBGH, (req, res) => subjectController.deleteSubject(req, res));
 
 // 9. Dashboard Routes
-/**
- * Lấy thống kê khi vai trò, phạm vi lớp và kỳ học đã được chuẩn hóa.
- * @param {import('express').Request} req - Yêu cầu đã xác thực.
- * @param {import('express').Response} res - Phản hồi JSON.
- * @param {import('express').NextFunction} next - Chuyển lỗi truy vấn cho middleware.
- * @returns {Promise<void>} Kết quả cho biểu đồ dashboard.
- */
-async function getDashboardAnalytics(req, res, next) {
-  try {
-    const { role, username, id: userId } = req.user;
-    const { schoolYear, semester } = req.query;
-    if (schoolYear != null && (typeof schoolYear !== 'string' || !/^\d{4}-\d{4}$/.test(schoolYear)) ||
-        semester != null && !['HK1','HK2'].includes(semester)) return res.status(400).json({ message: 'Kỳ học không hợp lệ.' });
-    const classes = role === 'BGH' ? null :
-      role === 'GVCN' ? [req.gvcnClassName].filter(name => name && name !== '__NO_CLASS__') : req.teachingClasses ?? [];
-    return res.json({ data: await dashboardService.getAnalytics({ role, username, userId, classes, schoolYear, semester }) });
-  } catch (error) { return next(error); }
-}
 app.get(['/api/dashboard/analytics', '/api/dashboard/gv'], authenticateToken, staffRead,
-  resolveTeachingClasses, resolveGvcnClass, getDashboardAnalytics);
+  resolveTeachingClasses, resolveGvcnClass, (req, res, next) => dashboardController.getDashboardAnalytics(req, res, next));
 // Giữ quyền đọc dashboard từ upstream và phạm vi duyệt đơn của GVCN.
 app.get('/api/dashboard/bgh', authenticateToken, requireBGH, (req, res) => dashboardController.getBGHDashboard(req, res));
 app.get('/api/dashboard/gvcn', authenticateToken, authorizeRoles('BGH', 'GVCN'), resolveGvcnClass, (req, res) => dashboardController.getGVCNDashboard(req, res));
@@ -634,7 +591,11 @@ app.patch('/api/users/:id/deactivate', authenticateToken, requireBGH, (req, res)
 app.delete('/api/users/:id', authenticateToken, requireBGH, (req, res) => userController.deleteUser(req, res));
 
 // Dùng chung kỳ học cho các cổng và chỉ cho BGH thay đổi.
-app.use('/api', createAcademicTermRouter({ authenticateToken, requireBGH }));
+app.get(['/api/academic-terms', '/api/terms'], authenticateToken, termController.list);
+app.get('/api/terms/active', authenticateToken, termController.current);
+app.post('/api/academic-terms', authenticateToken, requireBGH, termController.create);
+app.put('/api/academic-terms/:id', authenticateToken, requireBGH, termController.update);
+app.put(['/api/terms/:id/activate', '/api/academic-terms/:id/activate'], authenticateToken, requireBGH, termController.activate);
 app.get('/api/settings/permissions', authenticateToken, (req, res) => settingsController.getPermissions(req, res));
 app.put('/api/settings/permissions', authenticateToken, requireBGH, (req, res) => settingsController.savePermissions(req, res));
 
@@ -660,55 +621,13 @@ const verifyCronOrBGH = (req, res, next) => {
   return authenticateToken(req, res, () => requireBGH(req, res, next));
 };
 
-app.get('/api/cron/daily-alerts', verifyCronOrBGH, async (req, res) => {
-  try {
-    const [attendanceRes, tuitionRes, tuitionReminders] = await Promise.all([
-      attendanceService.getAttendanceSummaryForBGH({}),
-      // Truy vấn toàn bộ khoản thu học phí từ TuitionService để tổng hợp số khoản chưa thanh toán
-      tuitionService.getTuitions({}),
-      tuitionReminderService.run(),
-    ]);
-    const lowAttendance = (attendanceRes?.summaries || []).filter((s) => s.tileChuyenCan < 80);
-    const unpaidTuitions = (Array.isArray(tuitionRes) ? tuitionRes : []).filter((t) => t.status !== 'PAID');
-    return res.json({
-      success: true,
-      executedAt: new Date().toISOString(),
-      lowAttendanceCount: lowAttendance.length,
-      unpaidTuitionCount: unpaidTuitions.length,
-      tuitionReminders,
-    });
-  } catch (err) {
-    return res.status(500).json({ success: false, message: err.message });
-  }
-});
+app.get('/api/cron/daily-alerts', verifyCronOrBGH, platform.alerts);
 
-app.post('/api/storage/upload', sensitiveWriteLimiter, authenticateToken, async (req, res) => {
-  try {
-    const { filename, content, contentType } = req.body ?? {};
-    if (!filename) return res.status(400).json({ success: false, message: 'Thiếu tên tệp (filename).' });
-    const uploaded = await uploadToBlobStorage({ filename, content, contentType });
-    return res.json({ success: true, data: uploaded });
-  } catch (err) {
-    return res.status(500).json({ success: false, message: err.message });
-  }
-});
+app.post('/api/storage/upload', sensitiveWriteLimiter, authenticateToken, platform.upload);
 
-app.post('/api/ai/assistant', sensitiveWriteLimiter, authenticateToken, async (req, res) => {
-  try {
-    const { prompt, studentContext } = req.body ?? {};
-    const result = await aiAssistantService.askAssistant({ prompt, studentContext });
-    return res.json({ success: true, ...result });
-  } catch (err) {
-    return res.status(400).json({ success: false, message: err.message });
-  }
-});
+app.post('/api/ai/assistant', sensitiveWriteLimiter, authenticateToken, platform.ask);
 
-app.get('/api/cache/health', authenticateToken, async (_req, res) => {
-  const key = 'htqllh:health:ping';
-  await redisCache.set(key, { ok: true, ts: Date.now() }, 30);
-  const cached = await redisCache.get(key);
-  return res.json({ success: true, cached, provider: process.env.UPSTASH_REDIS_REST_URL ? 'upstash-redis' : 'memory-ttl' });
-});
+app.get('/api/cache/health', authenticateToken, platform.cache);
 
 // Global 404 Handler
 app.use((req, res) => {

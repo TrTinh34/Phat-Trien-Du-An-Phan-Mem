@@ -17,10 +17,10 @@ const scoped = new Set([
 
 /**
  * Chỉ cấp quyền PH cho các route đã khai báo và học sinh liên kết có quyền xem.
- * @param {Object} deps - Kho liên kết và thanh toán.
+ * @param {Object} deps - Dịch vụ xác định phạm vi phụ huynh.
  * @returns {Function} Hàm kiểm tra phiên PH và gắn phạm vi đã xác minh vào request.
  */
-export function createParentScope({ parentStudentRepo, paymentRepo, tuitionRepo }) {
+export function createParentScope({ access }) {
   return async (req, res, next) => {
     const path = req.originalUrl.split('?')[0].replace(/\/$/, '');
     const route = req.method + ' ' + path;
@@ -39,7 +39,7 @@ export function createParentScope({ parentStudentRepo, paymentRepo, tuitionRepo 
     const reject = () => res.status(403).json({ success: false, message: 'Bạn không có quyền truy cập dữ liệu này.' });
 
     if (!(scoped.has(route) || conduct || exam || receipt || checkout || orderRoute || claimsPayment)) return reject();
-    const children = await parentStudentRepo.findStudentsByParentUserId(req.user.id);
+    const children = await access.children(req.user.id);
     // Các tên trường tương thích phải cùng trỏ đến học sinh đã chọn.
     const identifiers = [req.get('X-Student-Code'), req.query.studentCode, req.query.student_code,
       req.body?.studentCode, req.body?.student_code, req.query.studentId, req.body?.studentId]
@@ -48,9 +48,9 @@ export function createParentScope({ parentStudentRepo, paymentRepo, tuitionRepo 
     if (identifiers.some(value => value !== requested)) return reject();
     let target = conduct?.[1] ?? null;
     if (checkout || orderRoute || receipt || claimsPayment) {
-      const item = checkout ? await tuitionRepo.findById(checkout[1])
-        : receipt ? await paymentRepo.findById(receipt[1])
-        : await paymentRepo.findByOrderCode(orderRoute?.[1] ?? req.body?.orderCode);
+      const item = checkout ? await access.tuition(checkout[1])
+        : receipt ? await access.payment(receipt[1])
+        : await access.order(orderRoute?.[1] ?? req.body?.orderCode);
       target = item?.student_code ?? item?.studentCode;
       if (!target) return reject();
     }

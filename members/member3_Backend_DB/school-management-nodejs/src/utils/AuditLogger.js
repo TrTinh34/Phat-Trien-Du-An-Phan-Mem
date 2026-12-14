@@ -15,7 +15,7 @@
  * ==============================================================================
  */
 
-import { querySafe } from '../config/db.js';
+import { appendAudit, queryAudit } from '../repositories/AuditLogRepository.js';
 
 // Bộ nhớ nhật ký kiểm toán trong phiên làm việc
 const auditLogs = [];
@@ -69,20 +69,7 @@ export class AuditLogger {
     console.log(`[AUDIT LOG] [${logEntry.timestamp}] Người dùng "${user}" (${role}) thực hiện "${action}" trên ${entity} #${entityId}`);
 
     // Bất đồng bộ ghi nhận vào bảng audit_logs trong PostgreSQL để lưu trữ vĩnh viễn (Append-Only)
-    querySafe(`
-      INSERT INTO audit_logs (timestamp, action, username, role, entity, entity_id, previous_value, new_value, ip_address)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-    `, [
-      logEntry.timestamp,
-      action,
-      user,
-      role,
-      entity,
-      String(entityId),
-      previousValue !== null ? JSON.stringify(previousValue) : null,
-      newValue !== null ? JSON.stringify(newValue) : null,
-      ipAddress
-    ]).catch(() => {
+    appendAudit({ timestamp: logEntry.timestamp, action, user, role, entity, entityId, previousValue, newValue, ipAddress }).catch(() => {
       // Bỏ qua lỗi kết nối khi DB ở chế độ in-memory offline
     });
 
@@ -113,15 +100,7 @@ export class AuditLogger {
     const size = filter.page ? 20 : 100;
     const offset = (page - 1) * size;
     const { action = '', user = '', entity = '', dateFrom = '', dateTo = '' } = filter;
-    // Áp dụng bộ lọc trước khi đếm và cắt trang; id ổn định thứ tự khi trùng thời điểm.
-    const result = await querySafe(`SELECT *, count(*) OVER () AS total,
-        entity_id AS "entityId", previous_value AS "previousValue", new_value AS "newValue", ip_address AS "ipAddress"
-      FROM audit_logs WHERE ($1 = '' OR action = $1)
-        AND strpos(lower(coalesce(username,'')), lower($2)) > 0 AND strpos(lower(coalesce(entity,'')), lower($3)) > 0
-        AND (NULLIF($4,'') IS NULL OR timestamp >= NULLIF($4,'')::date)
-        AND (NULLIF($5,'') IS NULL OR timestamp < NULLIF($5,'')::date + interval '1 day')
-      ORDER BY timestamp DESC, id DESC LIMIT $6 OFFSET $7`,
-      [action, user, entity, dateFrom, dateTo, size, offset]);
+    const result = await queryAudit({ action, user, entity, dateFrom, dateTo, size, offset });
     if (result) {
       if (!filter.page) return result.rows;
       return { data: result.rows, total: Number(result.rows[0]?.total || 0) };

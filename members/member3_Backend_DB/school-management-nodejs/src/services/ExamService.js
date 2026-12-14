@@ -24,6 +24,8 @@
  */
 
 
+import { resolveAcademicTerm } from '../utils/academicTerm.js';
+
 /**
  * Danh mục loại kiểm tra/thi hợp lệ — khớp đúng nhãn hiển thị trên giao diện
  * StudentExamsPage (TYPE_COLORS) để không lệch màu sắc nhãn.
@@ -81,14 +83,15 @@ function isRealDate(value) {
 /**
  * Lớp ExamService - Nghiệp vụ quản lý lịch thi (KAN-166)
  */
-import { resolveAcademicTerm } from '../utils/academicTerm.js';
 export class ExamService {
   /**
    * Nhận kho dữ liệu do điểm khởi tạo ứng dụng cung cấp.
    * @param {object} deps Các phụ thuộc của dịch vụ.
    * @param {object} deps.examRepo Kho dữ liệu của phân hệ.
+   * @param {Function} deps.resolveTerm - Hàm bổ sung kỳ còn thiếu từ lịch học.
    */
-  constructor({ examRepo }) {
+  constructor({ examRepo, resolveTerm = resolveAcademicTerm }) {
+    this.resolveTerm = resolveTerm;
     this.examRepo = examRepo;
   }
 
@@ -154,7 +157,7 @@ export class ExamService {
    */
   async createExam(payload = {}) {
     const data = ExamService.normalizeExamPayload(payload, { partial: false });
-    return this.examRepo.create({ ...data, ...await resolveAcademicTerm(data) });
+    return this.examRepo.create({ ...data, ...await this.resolveTerm(data) });
   }
 
   /**

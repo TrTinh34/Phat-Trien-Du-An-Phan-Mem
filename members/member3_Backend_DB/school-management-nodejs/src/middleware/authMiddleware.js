@@ -6,9 +6,9 @@
  * Vai trò: Middleware Xác Thực JWT Bearer Token & Kiểm Tra Phiên (Authentication Middleware)
  * Kiến trúc: Clean Architecture - Tầng Giao Tiếp Ngoại Vi (Interface Adapters / HTTP Middleware)
  * Tác giả: Nhóm Đồ Án PTDA Phần Mềm (Huỳnh Trung Tính - Backend & DBA)
- * Ngày cập nhật: 02/12/2026 (PBI-75: Chuyển sang Factory DI createAuthenticateToken({ userRepo }))
+ * Ngày cập nhật: 02/12/2026 (PBI-75: Chuyển sang Factory DI createAuthenticateToken({ access }))
  * Mô tả:
- *   - Giải mã chữ ký số JWT và đối chiếu token_version với CSDL qua userRepo được tiêm vào.
+ *   - Giải mã chữ ký số JWT và đối chiếu token_version với CSDL qua access được tiêm vào.
  *   - Không import trực tiếp UserRepository nhằm tuân thủ nghiêm ngặt Dependency Rule.
  * ==============================================================================
  */
@@ -20,10 +20,10 @@ const JWT_SECRET = process.env.JWT_SECRET || 'htqllh-secret-key-2025';
 /**
  * Nhà máy khởi tạo Middleware xác thực JWT với kho dữ liệu người dùng được tiêm vào
  * @param {Object} deps - Phụ thuộc được tiêm từ Composition Root
- * @param {Object} deps.userRepo - Kho dữ liệu người dùng (có phương thức findAuthStateById)
+ * @param {Object} deps.access - Dịch vụ kiểm tra hiệu lực phiên.
  * @returns {import('express').RequestHandler} Middleware Express xác thực phiên đăng nhập
  */
-export function createAuthenticateToken({ userRepo, parentScope }) {
+export function createAuthenticateToken({ access, parentScope }) {
   return async function authenticateToken(req, res, next) {
     const authHeader = req.headers['authorization'];
     const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
@@ -40,7 +40,7 @@ export function createAuthenticateToken({ userRepo, parentScope }) {
     }
 
     try {
-      const state = await userRepo.findAuthStateById(decoded.id);
+      const state = await access.authState(decoded.id);
       if (!state || state.is_active === false || state.token_version !== (decoded.tv ?? 0)) {
         return res.status(401).json({
           success: false,

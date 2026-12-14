@@ -3,6 +3,7 @@
  * Tầng truy cập dữ liệu. Tác giả: Nhóm HTQLLH / Codex, cập nhật 13/12/2026.
  */
 import bcrypt from 'bcryptjs';
+import { businessError as parentError } from '../domain/businessError.js';
 import { pool, query } from '../config/db.js';
 
 const accountFields = 'id, username, full_name, email, is_active, created_at';
@@ -21,17 +22,6 @@ function isValidParentEmail(email) {
   // Tìm dấu chấm sau ít nhất một ký tự ở miền để tránh quay lui trên đầu vào.
   const domainDot = email.indexOf('.', at + 2);
   return domainDot !== -1 && domainDot < email.length - 1;
-}
-
-/**
- * Dừng thao tác quản lý phụ huynh bằng lỗi có mã HTTP.
- * @param {number} statusCode - Mã phản hồi HTTP.
- * @param {string} message - Lý do từ chối.
- * @returns {never} Luôn kết thúc bằng ngoại lệ.
- * @throws {Error} Lỗi nghiệp vụ có statusCode để tầng HTTP trả đúng mã.
- */
-export function parentError(statusCode, message) {
-  throw Object.assign(new Error(message), { statusCode });
 }
 
 /**

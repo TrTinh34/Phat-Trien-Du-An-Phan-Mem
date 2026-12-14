@@ -16,6 +16,25 @@
  */
 export class DashboardController {
   /**
+   * Lấy thống kê khi vai trò, phạm vi lớp và kỳ học đã được chuẩn hóa.
+   * @param {import('express').Request} req - Yêu cầu đã xác thực.
+   * @param {import('express').Response} res - Phản hồi JSON.
+   * @param {import('express').NextFunction} next - Chuyển lỗi truy vấn cho middleware.
+   * @returns {Promise<void>} Kết quả cho biểu đồ dashboard.
+   */
+  async getDashboardAnalytics(req, res, next) {
+    try {
+      const { role, username, id: userId } = req.user;
+      const { schoolYear, semester } = req.query;
+      if (schoolYear != null && (typeof schoolYear !== 'string' || !/^\d{4}-\d{4}$/.test(schoolYear)) ||
+          semester != null && !['HK1','HK2'].includes(semester)) return res.status(400).json({ message: 'Kỳ học không hợp lệ.' });
+      const classes = role === 'BGH' ? null :
+        role === 'GVCN' ? [req.gvcnClassName].filter(name => name && name !== '__NO_CLASS__') : req.teachingClasses ?? [];
+      return res.json({ data: await this.dashboardService.getAnalytics({ role, username, userId, classes, schoolYear, semester }) });
+    } catch (error) { return next(error); }
+  }
+
+  /**
    * Khởi tạo DashboardController với DashboardService và LeaveRequestService tiêm qua Constructor DI
    * @param {Object} deps - Các phụ thuộc dịch vụ
    * @param {Object} deps.dashboardService - Dịch vụ thống kê Dashboard

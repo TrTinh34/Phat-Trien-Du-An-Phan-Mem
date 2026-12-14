@@ -25,6 +25,20 @@ import { querySafe as query, query as queryStrict } from '../config/db.js';
 export const memSchedules = [];
 export class ScheduleRepository {
   /**
+   * Lấy lớp được phân công cố định hoặc trong tuần hiện tại.
+   * @param {number} userId - Mã tài khoản đã xác thực.
+   * @returns {Promise<string[]>} Kết quả của thao tác.
+   * @throws {Error} Khi xử lý dữ liệu thất bại.
+   */
+  async teachingClasses(userId) {
+    // $1 chỉ nhận mã tài khoản từ phiên đã xác thực.
+    const { rows } = await queryStrict(`SELECT class_id FROM schedule_templates WHERE teacher_user_id=$1
+      UNION SELECT class_id FROM schedules WHERE teacher_user_id=$1
+      AND week_start=to_char(date_trunc('week',now() AT TIME ZONE 'Asia/Ho_Chi_Minh'),'YYYY-MM-DD')`, [userId]);
+    return rows.map(row => row.class_id);
+  }
+
+  /**
    * Lấy toàn bộ slot của một lớp trong một tuần.
    * @param {string} classId   - tên lớp (e.g. '10A1')
    * @param {string} weekStart - YYYY-MM-DD

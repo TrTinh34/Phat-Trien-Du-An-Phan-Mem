@@ -10,12 +10,13 @@
  * Tác giả: Nhóm Đồ Án PTDA Phần Mềm (Huỳnh Trung Tính - Backend & DBA)
  * Ngày cập nhật: 02/12/2026 (PBI-75: Chuyển sang Constructor DI & tiếp nhận ghi vết AuditLogger từ Controller)
  * Mô tả:
- *   - Quản lý hồ sơ học sinh, import { GradeBookService } from './GradeBookService.js';
-import hàng loạt, xóa an toàn có bắt lỗi ràng buộc khóa ngoại (FK).
+ *   - Quản lý hồ sơ học sinh, nhập hàng loạt, xóa an toàn có bắt lỗi ràng buộc khóa ngoại (FK).
  *   - Tự động tính điểm GPA tổng hợp và xếp loại học lực theo Thông tư 22.
  *   - Không import trực tiếp Repository hay AuditLogger; toàn bộ nhận qua Constructor DI.
  * ==============================================================================
  */
+
+import { recalculateStoredGrade } from '../domain/grading.js';
 
 /**
  * Lớp StudentService - Điều phối logic nghiệp vụ hồ sơ học sinh
@@ -299,7 +300,7 @@ export class StudentService {
     let count = 0;
     for (const row of grades) {
       // Tính GPA từ điểm số của từng môn; bỏ qua ô trống và kết quả nhận xét.
-      const gb = GradeBookService.recalculateStoredGrade(row);
+      const gb = recalculateStoredGrade(row);
       const average = gb.average_score ?? gb.averageScore;
       if (average != null && Number.isFinite(parseFloat(average)) && !['Đ', 'CĐ'].includes(gb.grade_letter ?? gb.gradeLetter)) {
         sum += parseFloat(average);

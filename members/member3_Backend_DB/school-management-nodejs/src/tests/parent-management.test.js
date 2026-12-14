@@ -12,8 +12,8 @@ import { ParentManagementRepository } from '../repositories/ParentManagementRepo
 import { createParentScope } from '../middleware/parentScope.js';
 
 test('Các mã học sinh trong cùng request phải thống nhất', async () => {
-  const scope = createParentScope({ parentStudentRepo: {
-    findStudentsByParentUserId: async () => [{ studentCode: 'A' }],
+  const scope = createParentScope({ access: {
+    children: async () => [{ studentCode: 'A' }],
   } });
   const req = { user: { id: 1 }, method: 'GET', originalUrl: '/api/gradebook',
     query: { studentCode: 'A', studentId: 'B' }, get: () => undefined };

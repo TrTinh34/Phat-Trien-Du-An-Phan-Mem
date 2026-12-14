@@ -39,9 +39,11 @@ export class TuitionService {
    * @param {Object} [deps.auditLogger] - Bộ ghi nhật ký kiểm toán hệ thống
    * @param {Object} [deps.emailGateway] - Cổng dịch vụ gửi email biên lai điện tử
    * @param {Function} [deps.qrBuilder=buildVietQrData] - Hàm sinh dữ liệu EMVCo VietQR
+   * @param {Function} deps.resolveTerm - Hàm bổ sung kỳ còn thiếu từ lịch học.
    */
   constructor({
     tuitionRepo,
+    resolveTerm = resolveAcademicTerm,
     paymentRepo,
     userRepo = null,
     studentRepo = null,
@@ -51,6 +53,7 @@ export class TuitionService {
     emailGateway = null,
     qrBuilder = buildVietQrData,
   }) {
+    this.resolveTerm = resolveTerm;
     this.tuitionRepo = tuitionRepo;
     this.paymentRepo = paymentRepo;
     this.userRepo = userRepo;
@@ -218,7 +221,7 @@ export class TuitionService {
       studentName: studentName || studentCode,
       className,
       itemName: String(payload.itemName ?? payload.item_name ?? 'Học phí học kỳ').trim(),
-      ...await resolveAcademicTerm(payload),
+      ...await this.resolveTerm(payload),
       amountDue,
       amountPaid,
       dueDate,
@@ -287,7 +290,7 @@ export class TuitionService {
       studentName: profile ? profile.studentName : payload.studentName ?? payload.student_name ?? existing.studentName,
       className: profile ? profile.className : payload.className ?? payload.class_name ?? existing.className,
       // Khi sửa khoản thu cũ, ưu tiên kỳ đã lưu trên khoản thu.
-      ...await resolveAcademicTerm({
+      ...await this.resolveTerm({
         semester: payload.semester ?? existing.semester,
         schoolYear: payload.schoolYear ?? payload.school_year ?? existing.schoolYear ?? existing.school_year,
       }),

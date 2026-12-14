@@ -17,7 +17,7 @@
  * ==============================================================================
  */
 
-import { pool } from '../config/db.js';
+import { createAcademicTermService } from '../services/AcademicTermService.js';
 import { test, describe } from 'node:test';
 import assert from 'node:assert';
 import { crc16Ccitt, generateVietQrPayload, formatTlv, buildVietQrData } from '../utils/vietQrHelper.js';
@@ -309,14 +309,12 @@ describe('E. QR Demo Sandbox (Camera Scan) Signature Tests', () => {
 });
 
 describe('F. Tuition CRUD & Bulk Import Tests (KAN-160 / PBI-43)', () => {
-  test('createTuition tự tra cứu thông tin học sinh và khởi tạo trạng thái UNPAID/PARTIAL/PAID', async (context) => {
-    // Cô lập PostgreSQL trong kiểm thử đơn vị, dùng HK2 để phát hiện mặc định HK1.
-    context.mock.method(pool, 'query', async (sql) => {
-      assert.match(sql, /FROM academic_terms WHERE is_current/);
-      return { rows: [{ semester: 'HK2', school_year: '2030-2031' }] };
-    });
+  test('createTuition tự tra cứu thông tin học sinh và khởi tạo trạng thái UNPAID/PARTIAL/PAID', async () => {
+    // Giả lập cổng đọc kỳ thay cho kết nối PostgreSQL trong kiểm thử đơn vị.
+    const terms = { current: async () => ({ semester: 'HK2', schoolYear: '2030-2031' }) };
     let savedEntity = null;
     const tuitionService = new TuitionService({
+      resolveTerm: createAcademicTermService({ terms }).resolve,
       tuitionRepo: {
         save: async (entity) => {
           savedEntity = { ...entity, id: 501 };
@@ -345,12 +343,9 @@ describe('F. Tuition CRUD & Bulk Import Tests (KAN-160 / PBI-43)', () => {
     assert.strictEqual(created.status, 'UNPAID');
   });
 
-  test('updateTuition cập nhật số tiền và tự động chuyển trạng thái PARTIAL/PAID', async (context) => {
-    // Cô lập PostgreSQL trong kiểm thử đơn vị, dùng HK2 để phát hiện mặc định HK1.
-    context.mock.method(pool, 'query', async (sql) => {
-      assert.match(sql, /FROM academic_terms WHERE is_current/);
-      return { rows: [{ semester: 'HK2', school_year: '2030-2031' }] };
-    });
+  test('updateTuition cập nhật số tiền và tự động chuyển trạng thái PARTIAL/PAID', async () => {
+    // Giả lập cổng đọc kỳ thay cho kết nối PostgreSQL trong kiểm thử đơn vị.
+    const terms = { current: async () => ({ semester: 'HK2', schoolYear: '2030-2031' }) };
     const existing = new Tuition({
       id: 502,
       student_code: 'HS011',
@@ -362,6 +357,7 @@ describe('F. Tuition CRUD & Bulk Import Tests (KAN-160 / PBI-43)', () => {
     });
 
     const tuitionService = new TuitionService({
+      resolveTerm: createAcademicTermService({ terms }).resolve,
       tuitionRepo: {
         findById: async (id) => (id === 502 ? existing : null),
         updateDetails: async (id, fields) => new Tuition({ id, ...fields }),
@@ -409,14 +405,12 @@ describe('F. Tuition CRUD & Bulk Import Tests (KAN-160 / PBI-43)', () => {
     assert.strictEqual(deleted.deleted, true);
   });
 
-  test('importTuitions thêm các dòng hợp lệ và trả về danh sách dòng lỗi bị bỏ qua', async (context) => {
-    // Cô lập PostgreSQL trong kiểm thử đơn vị, dùng HK2 để phát hiện mặc định HK1.
-    context.mock.method(pool, 'query', async (sql) => {
-      assert.match(sql, /FROM academic_terms WHERE is_current/);
-      return { rows: [{ semester: 'HK2', school_year: '2030-2031' }] };
-    });
+  test('importTuitions thêm các dòng hợp lệ và trả về danh sách dòng lỗi bị bỏ qua', async () => {
+    // Giả lập cổng đọc kỳ thay cho kết nối PostgreSQL trong kiểm thử đơn vị.
+    const terms = { current: async () => ({ semester: 'HK2', schoolYear: '2030-2031' }) };
     let nextId = 600;
     const tuitionService = new TuitionService({
+      resolveTerm: createAcademicTermService({ terms }).resolve,
       tuitionRepo: {
         save: async (entity) => ({ ...entity, id: ++nextId }),
       },

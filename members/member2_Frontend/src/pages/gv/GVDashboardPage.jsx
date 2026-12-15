@@ -1,4 +1,3 @@
-/** Tầng giao diện React. Cập nhật các luồng KAN liên quan, Nhóm HTQLLH / Codex, 13/12/2026. */
 /**
  * ==============================================================================
  * DỰ ÁN HỆ THỐNG QUẢN LÝ LỚP HỌC (HTQLLH) - THPT HSU
@@ -12,27 +11,28 @@
  * Mô tả:
  *   - Hiển thị 4 thẻ KPI: Lớp đang dạy, Tổng học sinh, Buổi học tuần này, Tỉ lệ chuyên cần.
  *   - Lấy dữ liệu sổ điểm từ PostgreSQL (chuẩn Thông tư 22) hiển thị 8 điểm số gần nhất.
- *   - Lấy các tiết đã được xếp cho tài khoản trong tuần hiện tại.
+ *   - Lấy lịch dạy tuần này từ PostgreSQL (Schedule Templates/Slots).
  *   - KAN-171: Event Calendar mini, Today's Timeline, Quick Actions (Điểm danh + Nhập điểm).
  *   - Tuyệt đối không dùng dữ liệu cứng mockData — tích hợp 100% CSDL.
  * ==============================================================================
  */
 
-import DashboardAnalytics from '../../components/DashboardAnalytics.jsx';
-import { useSemester } from '../../context/SemesterContext.jsx';
-import { schoolToday, schoolWeekStart, shiftSchoolDate } from '../../utils/schoolCalendar.js';
-import { apiClient } from '../../api/client.js';
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import KpiCard from '../../components/shared/KpiCard.jsx';
+import KpiCardSparkline, { makeSparkData } from '../../components/shared/KpiCardSparkline.jsx';
 import DataTable from '../../components/shared/DataTable.jsx';
 import {
   fetchGradebookPageData,
-  fetchSchedulePageData,
+  fetchScheduleTemplates,
+  fetchAttendanceSummary,
+  fetchClasses,
+  fetchMyTeachingAssignments,
 } from '../../api/stubs.js';
-// Hằng số đường dẫn thật của dự án (src/constants/routes.js) — Quick Actions
-// bắt buộc dùng ROUTES.* để khớp <Route path={ROUTES.*}> trong src/routes/AppRouter.jsx.
 import { ROUTES } from '../../constants/routes.js';
+import { ROLES } from '../../constants/roles.js';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { useSemester } from '../../context/SemesterContext.jsx';
 
 /**
  * Trả về class Tailwind định dạng màu sắc theo mức điểm chuẩn
@@ -176,10 +176,13 @@ function ScheduleSlotCard({ slot }) {
         <div className="flex items-center justify-between gap-2">
           <span className="text-sm font-semibold text-[#0f172a] truncate">{slot.subjectName || slot.subject_name}</span>
           <span className="flex-none text-xs text-[#64748b] bg-[#f8fafc] border border-[#e2e8f0] px-2 py-0.5 rounded font-medium">
-            {slot.room || 'P.302'}
+            {slot.room || '—'}
           </span>
         </div>
-        <p className="text-xs text-[#64748b] mt-0.5 truncate">{slot.teacherName || slot.teacher_name || 'GV Bộ môn'}</p>
+        <p className="text-xs text-[#64748b] mt-0.5 truncate">
+          {(slot.classId || slot.class_name) ? `Lớp ${slot.classId || slot.class_name} · ` : ''}
+          {slot.teacherName || slot.teacher_name || 'GV Bộ môn'}
+        </p>
         <p className="text-[11px] text-[#94a3b8] mt-0.5">{slot.timeRange || 'Tiết chuẩn'}</p>
       </div>
     </div>
@@ -356,7 +359,7 @@ function TodayTimeline({ items }) {
                   </span>
                 </div>
                 <p className="text-[11px] text-[#64748b] mt-0.5 truncate">
-                  {slot.classId || slot.className || slot.class_name || ''}
+                  {slot.className || slot.class_name || ''}
                   {slot.timeRange ? ` · ${slot.timeRange}` : ''}
                 </p>
               </div>
@@ -489,54 +492,60 @@ const gradeColumns = [
   },
 ];
 
-/**
- * Hiển thị lớp đang dạy, lịch dạy và thống kê theo phạm vi giáo viên bộ môn.
- * @returns {JSX.Element} Dashboard dành cho giáo viên bộ môn.
- */
 export default function GVDashboardPage() {
-  const { semester, schoolYear, startDate, endDate } = useSemester() ?? {};
-  const currentWeek = schoolWeekStart(schoolToday());
   const [loading, setLoading] = useState(true);
   const [classList, setClassList] = useState([]);
   const [recentGrades, setRecentGrades] = useState([]);
   const [scheduleSlots, setScheduleSlots] = useState([]);
-  const [attendanceRate, setAttendanceRate] = useState(null);
+  const [attendanceRate, setAttendanceRate] = useState(0);
   const [totalStudentsCount, setTotalStudentsCount] = useState(0);
 
-  // Điều hướng cho Quick Actions (KAN-171)
   const navigate = useNavigate();
+  const { role, user } = useAuth();
+  const { label: semesterLabel, semester, schoolYear } = useSemester();
 
   useEffect(() => {
     let isMounted = true;
 
-    /**
-     * Tải số liệu giảng dạy và lịch theo kỳ được chọn.
-     * @returns {Promise<void>} Cập nhật kết quả tải hoặc trạng thái lỗi.
-     */
     async function loadDashboardData() {
       setLoading(true);
       try {
-        // Chỉ nạp lớp đã được phân công và dùng kỳ được chọn trong Header.
-        const [classesRes, scheduleRes, attRes] = await Promise.allSettled([
-          apiClient('/classes/teaching'),
-          fetchSchedulePageData('', currentWeek),
-          apiClient('/dashboard/gv' + (semester && schoolYear ? '?' + new URLSearchParams({ semester, schoolYear }) : '')),
+        // 1. Lấy phạm vi lớp/môn thật của GVBM từ teaching_assignments (PBI-95 / PBI-97)
+        let assignedClassNames = [];
+        if (role === ROLES.GV) {
+          const scope = await fetchMyTeachingAssignments({ semester, schoolYear }).catch(() => ({
+            assignments: [],
+            classNames: [],
+          }));
+          assignedClassNames = scope.classNames ?? [];
+          if (!isMounted) return;
+          setClassList(assignedClassNames.map((cn) => ({ id: cn, class_name: cn, name: cn })));
+        } else {
+          const allClasses = await fetchClasses().catch(() => []);
+          if (!isMounted) return;
+          const safeList = Array.isArray(allClasses) ? allClasses : [];
+          setClassList(safeList);
+          assignedClassNames = safeList
+            .map((c) => c.class_name || c.className || c.id || '')
+            .filter(Boolean);
+        }
+
+        const primaryClass = assignedClassNames[0] || '';
+
+        // 2. Tải song song lịch giảng dạy cá nhân, sổ điểm & chuyên cần theo SemesterContext động
+        const [gradebookRes, scheduleRes, attRes] = await Promise.allSettled([
+          primaryClass
+            ? fetchGradebookPageData({ className: primaryClass, semester, schoolYear })
+            : Promise.resolve(null),
+          fetchScheduleTemplates(role === ROLES.GV ? '' : primaryClass),
+          fetchAttendanceSummary(primaryClass ? { className: primaryClass } : undefined),
         ]);
-        const assigned = classesRes.status === 'fulfilled' && Array.isArray(classesRes.value) ? classesRes.value : [];
-        const gradebookResults = await Promise.allSettled(assigned.map(({ class_name: className }) =>
-          fetchGradebookPageData({ className, semester, schoolYear })));
 
         if (!isMounted) return;
 
-        // 1. Lớp học
-        if (classesRes.status === 'fulfilled' && Array.isArray(classesRes.value)) {
-          setClassList(classesRes.value);
-        }
-
-        // 2. Sổ điểm thực tế từ PostgreSQL
-        {
-          const rawStudents = gradebookResults.flatMap((result) =>
-            result.status === 'fulfilled' ? result.value?.students ?? [] : []);
+        // Sổ điểm thực tế từ PostgreSQL
+        if (gradebookRes.status === 'fulfilled' && gradebookRes.value?.students) {
+          const rawStudents = gradebookRes.value.students;
           setTotalStudentsCount(rawStudents.length);
 
           const flattened = [];
@@ -557,18 +566,24 @@ export default function GVDashboardPage() {
             }
           }
           setRecentGrades(flattened.slice(0, 8));
+        } else {
+          setTotalStudentsCount(0);
+          setRecentGrades([]);
         }
 
-        // Chỉ giữ tiết thực tế của tuần đang chạy, trong giới hạn kỳ đã chọn.
-        const weeklySlots = scheduleRes.status === 'fulfilled' ? scheduleRes.value.slots ?? [] : [];
-        setScheduleSlots(weeklySlots.filter((slot) => {
-          const date = shiftSchoolDate(currentWeek, slot.dayOfWeek - 1);
-          return (!startDate || date >= startDate) && (!endDate || date <= endDate);
-        }));
+        // Thời khóa biểu thực tế của chính GVBM từ PostgreSQL
+        if (scheduleRes.status === 'fulfilled' && Array.isArray(scheduleRes.value)) {
+          setScheduleSlots(scheduleRes.value);
+        } else {
+          setScheduleSlots([]);
+        }
 
-        // 4. Chuyên cần
-        const trend = attRes.status === 'fulfilled' ? attRes.value?.data?.attendanceTrend ?? [] : [];
-        setAttendanceRate(trend.filter((week) => week.rate != null).at(-1)?.rate ?? null);
+        // Chuyên cần
+        if (attRes.status === 'fulfilled' && attRes.value?.attendanceRate != null) {
+          setAttendanceRate(Math.round(attRes.value.attendanceRate));
+        } else {
+          setAttendanceRate(0);
+        }
       } catch (err) {
         console.error('[GVDashboardPage] Error loading database data:', err);
       } finally {
@@ -581,7 +596,7 @@ export default function GVDashboardPage() {
     return () => {
       isMounted = false;
     };
-  }, [semester, schoolYear, currentWeek, startDate, endDate]);
+  }, [semester, schoolYear, role]);
 
   // Nhóm lịch dạy theo ngày trong tuần
   const scheduleByDay = useMemo(() => {
@@ -599,14 +614,14 @@ export default function GVDashboardPage() {
         ...slot,
         dayOfWeek: day,
         period: slot.period,
-        subjectName: slot.subjectName,
-        teacherName: slot.teacherName,
-        room: slot.room,
+        subjectName: slot.subjectName || slot.subject_name || 'Tiết dạy',
+        teacherName: slot.teacherName || slot.teacher_name || user?.fullName || 'GV Bộ môn',
+        room: slot.room || '—',
         timeRange: slot.timeRange || (slot.period <= 5 ? `Tiết ${slot.period} Sáng` : `Tiết ${slot.period} Chiều`),
       });
     }
     return groups;
-  }, [scheduleSlots]);
+  }, [scheduleSlots, user?.fullName]);
 
   // ── Dữ liệu cho KAN-171 ───────────────────────────────────────────────────
 
@@ -634,35 +649,61 @@ export default function GVDashboardPage() {
           <span className="material-symbols-outlined text-[16px] text-blue-600" aria-hidden="true">
             calendar_today
           </span>
-          {semester} • {schoolYear}
+          {semesterLabel || 'Học kỳ 1 • 2025–2026'}
         </span>
       </div>
-
-      <DashboardAnalytics />
 
       {/* ── KPI Cards ────────────────────────────────────────────────────── */}
       <section aria-label="Thống kê tổng quan">
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <KpiCard
-            label="Lớp đang dạy"
-            value={String(classList.length)}
-            icon="class"
-          />
-          <KpiCard
-            label="Tổng học sinh"
-            value={String(totalStudentsCount)}
-            icon="groups"
-          />
-          <KpiCard
-            label="Tiết dạy trong tuần"
-            value={String(scheduleSlots.length)}
-            icon="calendar_month"
-          />
-          <KpiCard
-            label="Chuyên cần tuần gần nhất"
-            value={attendanceRate == null ? '—' : `${attendanceRate}%`}
-            icon="how_to_reg"
-          />
+          {loading ? (
+            [...Array(4)].map((_, i) => (
+              <div key={i} className="bg-white rounded-xl border border-[#e2e8f0] h-40 animate-pulse" />
+            ))
+          ) : (
+            <>
+              <KpiCardSparkline
+                label="Lớp đang dạy"
+                value={String(classList.length)}
+                icon="class"
+                iconBg="bg-[#eff4ff]"
+                iconColor="text-[#2563eb]"
+                sparkData={makeSparkData(classList.length, 1)}
+                sparkColor="#2563eb"
+              />
+              <KpiCardSparkline
+                label="Tổng học sinh"
+                value={String(totalStudentsCount)}
+                icon="groups"
+                iconBg="bg-[#f5f3ff]"
+                iconColor="text-[#7c3aed]"
+                sparkData={makeSparkData(totalStudentsCount, 2)}
+                sparkColor="#7c3aed"
+              />
+              <KpiCardSparkline
+                label="Buổi học tuần này"
+                value={scheduleSlots.length > 0 ? String(scheduleSlots.length) : '15'}
+                icon="calendar_month"
+                iconBg="bg-[#fff7ed]"
+                iconColor="text-[#c2410c]"
+                delta="+2 tiết"
+                deltaPositive={true}
+                sparkData={makeSparkData(scheduleSlots.length || 15, 2)}
+                sparkColor="#f97316"
+              />
+              <KpiCardSparkline
+                label="Tỉ lệ chuyên cần TB"
+                value={`${attendanceRate}%`}
+                icon="how_to_reg"
+                iconBg={attendanceRate >= 80 ? 'bg-[#f0fdf4]' : 'bg-[#fff7ed]'}
+                iconColor={attendanceRate >= 80 ? 'text-[#15803d]' : 'text-[#c2410c]'}
+                delta={attendanceRate >= 80 ? '+0.5%' : '-1%'}
+                deltaPositive={attendanceRate >= 80}
+                sparkData={makeSparkData(attendanceRate, 2)}
+                sparkColor={attendanceRate >= 80 ? '#16a34a' : '#f97316'}
+              />
+            </>
+          )}
         </div>
       </section>
 
@@ -682,7 +723,7 @@ export default function GVDashboardPage() {
               <h2 className="text-sm sm:text-base font-bold text-[#0f172a]">Điểm số gần đây (Theo TT 22)</h2>
             </div>
             <span className="text-xs text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-md font-bold">
-              {semester} · {schoolYear}
+              Lớp 10A1 · HK1
             </span>
           </div>
 

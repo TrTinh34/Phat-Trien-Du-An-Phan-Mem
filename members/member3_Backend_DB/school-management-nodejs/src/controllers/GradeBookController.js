@@ -20,14 +20,16 @@
  */
 export class GradeBookController {
   /**
-   * Khởi tạo GradeBookController với GradeBookService được tiêm qua Constructor DI
+   * Khởi tạo GradeBookController với GradeBookService và TeachingAssignmentService (tùy chọn)
    * @param {Object} deps - Phụ thuộc được tiêm vào
    * @param {Object} deps.gradeBookService - Dịch vụ nghiệp vụ sổ điểm
    * @param {Object} deps.termService - Dịch vụ xác định học kỳ.
+   * @param {Object} [deps.teachingAssignmentService] - Dịch vụ phân công giảng dạy kiểm soát phạm vi GVBM
    */
-  constructor({ gradeBookService, termService }) {
+  constructor({ gradeBookService, termService, teachingAssignmentService = null }) {
     this.termService = termService;
     this.gradeBookService = gradeBookService;
+    this.teachingAssignmentService = teachingAssignmentService;
   }
 
   /**
@@ -50,8 +52,31 @@ export class GradeBookController {
       }
       // Gắn phạm vi theo ID trong phiên đã xác thực, không lấy từ tham số của trình duyệt.
       const teacherUserId = req.user?.role === 'GV' ? req.user.id : undefined;
+      let allowedSubjects = null;
+      if (req.user?.role === 'GV' && this.teachingAssignmentService) {
+        const scope = await this.teachingAssignmentService.getTeacherScope(req.user.id);
+        if (scope.assignments && scope.assignments.length > 0) {
+          allowedSubjects = scope.subjectsByClass[className] || [];
+          if (allowedSubjects.length === 0) {
+            return res.status(403).json({
+              success: false,
+              message: `Bạn chưa được phân công giảng dạy lớp ${className}.`,
+              code: 'GV_SCOPE_VIOLATION',
+            });
+          }
+        }
+      }
       const { semester, schoolYear } = await this.termService.resolve(req.query);
       const data = await this.gradeBookService.getGradebookPageData(className, semester, schoolYear, teacherUserId);
+      if (allowedSubjects) {
+        const allowedSet = new Set(allowedSubjects.map((s) => s.toLowerCase()));
+        if (Array.isArray(data.subjects)) {
+          data.subjects = data.subjects.filter((s) => allowedSet.has(String(s.name || s.subject_name || s).toLowerCase()));
+        }
+        if (Array.isArray(data.grades)) {
+          data.grades = data.grades.filter((g) => allowedSet.has(String(g.subject_name || g.subjectName || '').toLowerCase()));
+        }
+      }
       return res.json({ success: true, ...data });
     } catch (err) {
       console.error('[GradeBookController] getPageData error:', err);
@@ -79,6 +104,32 @@ export class GradeBookController {
           return res.status(403).json({ success: false, message: 'GVCN chưa được phân công lớp chủ nhiệm.', code: 'GVCN_NOT_ASSIGNED' });
         }
         effectiveClass = req.gvcnClassName;
+      }
+
+      if (req.user?.role === 'GV' && this.teachingAssignmentService) {
+        const scope = await this.teachingAssignmentService.getTeacherScope(req.user.id);
+        if (scope.classNames.length === 0) {
+          return res.json({ success: true, data: [], items: [], total: 0, page: 1, limit: 20, totalPages: 0 });
+        }
+        if (effectiveClass && !scope.subjectsByClass[effectiveClass]) {
+          return res.status(403).json({
+            success: false,
+            message: `Bạn chưa được phân công giảng dạy lớp ${effectiveClass}.`,
+            code: 'GV_SCOPE_VIOLATION',
+          });
+        }
+        if (effectiveClass && subjectName) {
+          const ok = scope.subjectsByClass[effectiveClass].some(
+            (s) => s.toLowerCase() === String(subjectName).trim().toLowerCase()
+          );
+          if (!ok) {
+            return res.status(403).json({
+              success: false,
+              message: `Bạn chưa được phân công dạy môn ${subjectName} tại lớp ${effectiveClass}.`,
+              code: 'GV_SCOPE_VIOLATION',
+            });
+          }
+        }
       }
 
       const pageNum = Math.max(1, parseInt(page, 10) || 1);
@@ -119,6 +170,44 @@ export class GradeBookController {
         query.className = req.gvcnClassName;
       }
 
+      if (req.user?.role === 'GV' && this.teachingAssignmentService) {
+        const scope = await this.teachingAssignmentService.getTeacherScope(req.user.id);
+        if (scope.classNames.length === 0) {
+          return res.json([]);
+        }
+        const reqClass = query.className || query.class_name;
+        const reqSubject = query.subjectName || query.subject_name;
+        if (reqClass && !scope.subjectsByClass[reqClass]) {
+          return res.status(403).json({
+            success: false,
+            message: `Bạn chưa được phân công giảng dạy lớp ${reqClass}.`,
+            code: 'GV_SCOPE_VIOLATION',
+          });
+        }
+        if (reqClass && reqSubject) {
+          const ok = scope.subjectsByClass[reqClass].some(
+            (s) => s.toLowerCase() === String(reqSubject).trim().toLowerCase()
+          );
+          if (!ok) {
+            return res.status(403).json({
+              success: false,
+              message: `Bạn chưa được phân công dạy môn ${reqSubject} tại lớp ${reqClass}.`,
+              code: 'GV_SCOPE_VIOLATION',
+            });
+          }
+        }
+        const allGrades = await this.gradeBookService.getGrades(query);
+        // Lọc chặt chẽ theo đúng các cặp (lớp, môn) đã phân công cho GVBM
+        const filtered = (Array.isArray(allGrades) ? allGrades : []).filter((g) => {
+          const gClass = g.class_name || g.className;
+          const gSubject = g.subject_name || g.subjectName;
+          const subjectsForClass = scope.subjectsByClass[gClass];
+          if (!subjectsForClass) return false;
+          return subjectsForClass.some((s) => s.toLowerCase() === String(gSubject || '').trim().toLowerCase());
+        });
+        return res.json(filtered);
+      }
+
       if (['HS', 'PH'].includes(req.user?.role)) {
         const resolvedCode = await this.gradeBookService.resolveStudentCodeForUser(req.user);
         if (!resolvedCode) {
@@ -157,6 +246,25 @@ export class GradeBookController {
           const itemClass = item.className || item.class_name;
           if (itemClass && itemClass !== req.gvcnClassName) {
             return res.status(403).json({ success: false, message: 'GVCN chỉ được nhập điểm lớp chủ nhiệm của mình.', code: 'GVCN_SCOPE_VIOLATION' });
+          }
+        }
+      }
+
+      // Kiểm tra phạm vi phân công giảng dạy cho GVBM trước khi cho phép lưu điểm
+      if (req.user?.role === 'GV' && this.teachingAssignmentService) {
+        const items = Array.isArray(payload) ? payload : [payload];
+        for (const item of items) {
+          const itemClass = item.className || item.class_name;
+          const itemSubject = item.subjectName || item.subject_name;
+          if (itemClass && itemSubject) {
+            const allowed = await this.teachingAssignmentService.isTeacherAssigned(req.user.id, itemClass, itemSubject);
+            if (!allowed) {
+              return res.status(403).json({
+                success: false,
+                message: `Bạn chỉ được nhập điểm các môn/lớp được phân công (bị chặn: ${itemSubject} - ${itemClass}).`,
+                code: 'GV_SCOPE_VIOLATION',
+              });
+            }
           }
         }
       }
@@ -208,6 +316,23 @@ export class GradeBookController {
           const itemClass = item.className || item.class_name;
           if (itemClass && itemClass !== req.gvcnClassName) {
             return res.status(403).json({ success: false, message: 'GVCN chỉ được nhập điểm lớp chủ nhiệm của mình.', code: 'GVCN_SCOPE_VIOLATION' });
+          }
+        }
+      }
+
+      if (req.user?.role === 'GV' && this.teachingAssignmentService) {
+        for (const item of items) {
+          const itemClass = item.className || item.class_name;
+          const itemSubject = item.subjectName || item.subject_name;
+          if (itemClass && itemSubject) {
+            const allowed = await this.teachingAssignmentService.isTeacherAssigned(req.user.id, itemClass, itemSubject);
+            if (!allowed) {
+              return res.status(403).json({
+                success: false,
+                message: `Bạn chỉ được nhập điểm các môn/lớp được phân công (bị chặn: ${itemSubject} - ${itemClass}).`,
+                code: 'GV_SCOPE_VIOLATION',
+              });
+            }
           }
         }
       }

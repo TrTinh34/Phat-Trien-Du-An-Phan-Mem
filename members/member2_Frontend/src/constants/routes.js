@@ -25,6 +25,7 @@ export const ROUTES = {
   STUDENT_ATTENDANCE: '/student/attendance',
   STUDENT_SCHEDULE: '/student/schedule',
   STUDENT_EXAMS: '/student/exams',
+  EXAMS_MANAGE: '/exams/manage',
   NOTIFICATIONS: '/notifications',
   // Cập nhật 12/12/2026: quản trị quan hệ PH.
   BGH_PARENTS: '/parents',

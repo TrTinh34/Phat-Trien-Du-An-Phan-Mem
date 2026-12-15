@@ -151,21 +151,27 @@ export class ScheduleController {
       const role = req.user?.role;
       const { classId } = req.query;
 
-      // HS và PH: cho phép xem lịch học của đúng lớp mình trên StudentSchedulePage
+      // HS và PH: cho phép xem lịch học của đúng lớp mình trên StudentSchedulePage (chặn 403 nếu xem lớp khác)
       if (role === 'HS' || role === 'PH') {
-        const ownClass = req.user?.className;
-        if (ownClass && classId && classId !== ownClass) {
+        const ownClass = (req.user?.className || req.user?.class_name)
+          || (this.scheduleService.resolveStudentClassForUser
+            ? await this.scheduleService.resolveStudentClassForUser(req.user)
+            : null);
+
+        if (!ownClass) {
+          return res.status(403).json({
+            success: false,
+            message: 'Tài khoản chưa được liên kết với lớp học nào để xem thời khóa biểu.',
+          });
+        }
+        if (classId && String(classId).trim().toLowerCase() !== String(ownClass).trim().toLowerCase()) {
           return res.status(403).json({
             success: false,
             message: `Bạn chỉ được xem thời khóa biểu lớp ${ownClass}.`,
           });
         }
-        const safeClass = ownClass || classId;
-        if (!safeClass) {
-          return res.status(400).json({ success: false, message: 'Thiếu tham số classId' });
-        }
-        const templates = await this.scheduleService.getTemplatesByClass(safeClass);
-        return res.json({ success: true, templates, scope: 'STUDENT' });
+        const templates = await this.scheduleService.getTemplatesByClass(ownClass);
+        return res.json({ success: true, templates, className: ownClass, scope: 'STUDENT' });
       }
 
       // Các luồng còn đọc lịch mẫu cũng chỉ nhận tiết của đúng tài khoản.

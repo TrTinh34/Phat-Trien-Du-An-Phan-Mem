@@ -21,6 +21,11 @@ vi.mock('../api/stubs.js', () => ({
   fetchGradebookPageData: vi.fn(),
   fetchClosureStatus: vi.fn(),
   saveGradebookSpreadsheet: vi.fn(),
+  fetchMyTeachingAssignments: vi.fn().mockResolvedValue({
+    assignments: [{ id: 1, className: '10A1', subjectName: 'Toán' }],
+    classNames: ['10A1'],
+    subjectsByClass: { '10A1': ['Toán'] },
+  }),
 }));
 
 // Cấp danh mục học kỳ rỗng tại biên HTTP để kiểm thử dùng kỳ mặc định mà không gọi backend.

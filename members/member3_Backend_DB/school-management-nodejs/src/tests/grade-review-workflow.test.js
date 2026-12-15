@@ -71,6 +71,13 @@ test('Phúc khảo miễn phí: học kỳ, phân quyền, chấm lại và côn
 
   const newGradeInput = { studentCode: 'REVIEWONE', studentName: 'REVIEWONE', className: '10A1',
     subjectName: 'Tiếng Anh', semester: 'HK1', schoolYear: '2024-2025' };
+  // Lịch dạy chưa đủ để nhập điểm. BGH phải phân công đúng môn theo PBI-95.
+  await call('/gradebook/save', { token: tokens.first, method: 'POST', status: 403,
+    body: { ...newGradeInput, scoreMidTerm: 8 } });
+  for (const [teacher, subjectName] of [['first', 'Tiếng Anh'], ['grader', 'Toan Test']]) {
+    await call('/teaching-assignments', { token: tokens.admin, method: 'POST', status: 201,
+      body: { teacherId: accountIds[teacher], className: '10A1', subjectName, semester: 'HK1', schoolYear: '2024-2025' } });
+  }
   // Điểm đầu tiên trong dòng mới phải có nguồn gốc ngay khi INSERT thành công.
   await call('/gradebook/save', { token: tokens.first, method: 'POST', body: { ...newGradeInput, scoreMidTerm: 8 } });
   const newGrade = (await call(gradeScope, { token: tokens.student })).find((row) => row.subject_name_full === 'Tiếng Anh');

@@ -49,21 +49,7 @@ const CHART_COLORS = {
   weak: '#dc2626',
 };
 
-// ─── Mock dữ liệu sparkline (5 điểm đơn giản cho mini chart) ─────────────────
-
-/**
- * Tạo mảng 5 điểm sparkline từ giá trị hiện tại + nhiễu ngẫu nhiên nhỏ.
- * Chỉ dùng cho visual KPI card — không phải dữ liệu thống kê chính xác.
- * @param {number} current - Giá trị hiện tại
- * @param {number} [variance=3] - Biên độ dao động
- * @returns {Array<{v: number}>}
- */
-function makeSparkData(current, variance = 3) {
-  if (current == null) return [];
-  return Array.from({ length: 5 }, (_, i) => ({
-    v: Math.max(0, Math.min(100, current + (i === 4 ? 0 : (Math.random() - 0.5) * variance * 2))),
-  }));
-}
+// ─── Sparkline lấy trực tiếp từ Backend API (bỏ dữ liệu giả Math.random — PBI-107) ───
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
@@ -188,6 +174,8 @@ function AlertItem({ icon, iconColor, iconBg, title, description, severity }) {
   );
 }
 
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+// Dữ liệu học lực và sparkline được tính toán thật từ DashboardService.getBGHSummary() (PBI-107)
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 /**
@@ -232,16 +220,20 @@ export default function BGHDashboardPage() {
   const today          = new Date().toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
   const displayName    = user?.name || user?.fullName || user?.username || 'Thầy/Cô';
 
-  // Dữ liệu cho các chart
-  const trendData      = data?.attendanceTrend ?? [];
-  const analytics = useDashboardAnalytics();
-  const academicData = analytics.data?.academicDistribution ?? [];
+  // Dữ liệu thật cho các chart từ GET /api/dashboard/bgh (PBI-107) + fallback analytics
+  const trendData      = Array.isArray(data?.attendanceTrend) ? data.attendanceTrend : [];
+  const analytics      = useDashboardAnalytics();
+  const academicData   = (Array.isArray(data?.academicDistribution) && data.academicDistribution.length > 0)
+    ? data.academicDistribution
+    : (analytics.data?.academicDistribution ?? []);
 
-  // Sparkline data cho từng KPI
-  const sparkStudents  = makeSparkData(data?.totalStudents ?? 0, 5);
-  const sparkTeachers  = makeSparkData(data?.totalTeachers ?? 0, 2);
-  const sparkAtt       = makeSparkData(data?.attendanceRate, 2);
-  const sparkPass      = makeSparkData(data?.passingRate, 3);
+  // Sparkline thật từ backend (nếu rỗng thì KpiCardSparkline tự ẩn biểu đồ mini)
+  const sparkStudents  = Array.isArray(data?.sparklines?.students) ? data.sparklines.students : [];
+  const sparkTeachers  = Array.isArray(data?.sparklines?.teachers) ? data.sparklines.teachers : [];
+  const sparkAtt       = Array.isArray(data?.sparklines?.attendance)
+    ? data.sparklines.attendance
+    : trendData.map((t) => ({ v: t.rate }));
+  const sparkPass      = Array.isArray(data?.sparklines?.passing) ? data.sparklines.passing : [];
 
   // ─── Render ──────────────────────────────────────────────────────────────────
   return (

@@ -52,6 +52,8 @@ export class DashboardService {
       classSummaries,
       rawLowGpaStudents,
       rawTrend,
+      academicDistribution,
+      passingByClass,
     ] = await Promise.all([
       this.dashboardRepo.countActiveStudents(),
       this.dashboardRepo.countTeachers(),
@@ -60,6 +62,12 @@ export class DashboardService {
       this.dashboardRepo.getAttendanceSummaryByClass(),
       this.dashboardRepo.findStudentsBelowGpa(DashboardService.GPA_THRESHOLD),
       this.dashboardRepo.getAttendanceTrendByWeek(5),
+      this.dashboardRepo.getAcademicDistributionByGrade
+        ? this.dashboardRepo.getAcademicDistributionByGrade()
+        : Promise.resolve([]),
+      this.dashboardRepo.getPassingRateByClass
+        ? this.dashboardRepo.getPassingRateByClass()
+        : Promise.resolve([]),
     ]);
 
     const attendanceRate =
@@ -102,6 +110,14 @@ export class DashboardService {
             : 0,
       }));
 
+    // Chuỗi số liệu sparkline THẬT từ CSDL (không dùng Math.random — PBI-107)
+    const sparklines = {
+      students: passingByClass.map((c) => ({ v: c.count })),
+      teachers: classSummaries.map((c) => ({ v: c.total })),
+      attendance: attendanceTrend.map((t) => ({ v: t.rate })),
+      passing: passingByClass.map((c) => ({ v: c.rate })),
+    };
+
     return {
       totalStudents,
       totalTeachers,
@@ -110,6 +126,8 @@ export class DashboardService {
       lowAttendanceClasses,
       lowGpaStudents,
       attendanceTrend,
+      academicDistribution: Array.isArray(academicDistribution) ? academicDistribution : [],
+      sparklines,
     };
   }
 

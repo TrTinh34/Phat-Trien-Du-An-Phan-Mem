@@ -42,6 +42,9 @@ test('Phân công giảng dạy, quyền phụ huynh, chữ ký thanh toán và 
     VALUES ($1,'disabled','GV',$1),($2,'disabled','PH',$2) RETURNING id,username,role`, [teacher, parent]);
   await pool.query('INSERT INTO students(student_code,full_name,class_name) VALUES($1,$1,$2)', [studentCode, className]);
   await pool.query('INSERT INTO schedule_templates(class_id,day_of_week,period,teacher_name) VALUES($1,1,1,$2)', [className, teacher]);
+  // Phân công môn và thời khóa biểu phải cùng trỏ đến giáo viên kiểm thử.
+  await pool.query(`INSERT INTO teaching_assignments (teacher_id,teacher_name,class_name,subject_name)
+    VALUES ($1,$2,$3,'Toán')`, [rows[0].id, teacher, className]);
   const [gv, ph] = rows.map(user => jwt.sign({ ...user, tv: 0 }, process.env.JWT_SECRET, { expiresIn: '1m' }));
   /**
    * Gọi máy chủ kiểm thử bằng phiên tương ứng với vai trò của ca chạy.
@@ -65,7 +68,9 @@ test('Phân công giảng dạy, quyền phụ huynh, chữ ký thanh toán và 
   assert.equal((await request('/students', ph)).status, 403);
   assert.equal((await request('/attendance/summary', gv)).status, 403);
   assert.equal((await request('/attendance/save', gv, 'POST', JSON.stringify({ className, studentCode, period: 0 }))).status, 403);
-  assert.equal((await request('/attendance/save', gv, 'POST', JSON.stringify({ className, studentCode, period: 1, attDate: '2026-12-10' }))).status, 200);
+  const lesson = { className, studentCode, period: 1, attDate: '2026-12-10' };
+  assert.equal((await request('/attendance/save', gv, 'POST', JSON.stringify({ ...lesson, subjectName: 'Vật lý' }))).status, 403);
+  assert.equal((await request('/attendance/save', gv, 'POST', JSON.stringify({ ...lesson, subjectName: 'Toán' }))).status, 200);
   assert.equal((await request('/communication/notifications', ph, 'POST', '{}')).status, 403);
   const body = JSON.stringify({ transferType: 'out' });
   const headers = { authorization: 'Apikey ' + (process.env.SEPAY_API_KEY ?? '') };

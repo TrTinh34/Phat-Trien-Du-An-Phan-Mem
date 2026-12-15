@@ -79,5 +79,24 @@ export function createPlatformController({ dailyAlerts, uploadToBlobStorage, aiA
     });
   }
 
-  return { health, alerts, upload, ask, cache };
+  /**
+   * Gợi ý nhận xét học bạ theo dữ liệu điểm do giáo viên cung cấp.
+   * @param {Object} req - Yêu cầu chứa điểm và môn học.
+   * @param {Object} res - Phản hồi chứa nhận xét và nguồn.
+   * @returns {Promise<Object>} Kết quả của thao tác.
+   */
+  async function suggestComment(req, res) {
+    try {
+      const { studentName, subjectName, averageScore, gradeLetter } = req.body ?? {};
+      const result = await aiAssistantService.askAssistant({
+        prompt: `Gợi ý 1 câu nhận xét học bạ ngắn gọn, mang tính khích lệ theo Thông tư 22 cho học sinh ${studentName || ''} môn ${subjectName || ''}.`,
+        studentContext: { gpa: averageScore, rank: gradeLetter, subject: subjectName },
+      });
+      return res.json({ success: true, comment: result.reply, provider: result.provider });
+    } catch (err) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
+  }
+
+  return { health, alerts, upload, ask, cache, suggestComment };
 }

@@ -240,9 +240,18 @@ export class StudentRepository {
     const normalizedStatus = normalizeStudentStatus(s.status);
     // Giao dịch tạo học sinh kèm liên kết dùng cùng client và không fallback.
     const res = await (db ? db.query.bind(db) : query)(
-      `INSERT INTO students (student_code, full_name, gender, dob, class_name, parent_name, parent_phone, gpa, academic_rank, conduct_rank, status, avatar)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
-      [s.studentCode, s.fullName, s.gender, s.dob || s.dateOfBirth, s.className, s.parentName, s.parentPhone, s.gpa, s.academicRank, s.conductRank || s.conduct_rank || 'Tốt', normalizedStatus, s.avatar || null]
+      `INSERT INTO students (student_code, full_name, gender, dob, class_name, parent_name, parent_phone, gpa, academic_rank, conduct_rank, status, avatar, email, phone, address, citizen_id, admission_date)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING *`,
+      [
+        s.studentCode, s.fullName, s.gender, s.dob || s.dateOfBirth, s.className,
+        s.parentName, s.parentPhone, s.gpa, s.academicRank, s.conductRank || s.conduct_rank || 'Tốt',
+        normalizedStatus, s.avatar || null,
+        s.email || null,
+        s.phone || null,
+        s.address || null,
+        s.citizenId || s.citizen_id || null,
+        s.admissionDate || s.admission_date || null,
+      ]
     );
     if (res && res.rows && res.rows.length > 0) return res.rows[0];
 
@@ -269,7 +278,14 @@ export class StudentRepository {
       status: normalizedStatus,
       deleted_at: null,
       version: 1,
-      avatar: s.avatar || null
+      avatar: s.avatar || null,
+      email: s.email || null,
+      phone: s.phone || null,
+      address: s.address || null,
+      citizen_id: s.citizenId || s.citizen_id || null,
+      citizenId: s.citizenId || s.citizen_id || null,
+      admission_date: s.admissionDate || s.admission_date || null,
+      admissionDate: s.admissionDate || s.admission_date || null,
     };
     memStudents.push(newObj);
     return newObj;
@@ -398,7 +414,20 @@ export class StudentRepository {
   }
 
   /**
-   * Khôi phục học sinh đã bị xóa mềm (PBI-36)
+   * Lấy danh sách học sinh đã bị xóa mềm (Thùng rác) (PBI-106)
+   * @async
+   * @returns {Promise<Array<Object>>} Danh sách học sinh có `deleted_at IS NOT NULL`
+   */
+  async findDeleted() {
+    const res = await query(
+      `SELECT * FROM students WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC`
+    );
+    if (res && res.rows) return res.rows;
+    return memStudents.filter((s) => Boolean(s.deleted_at));
+  }
+
+  /**
+   * Khôi phục học sinh đã bị xóa mềm (PBI-36 / PBI-106)
    * @async
    * @param {number|string} id - ID hoặc student_code
    * @returns {Promise<Object|null>} Bản ghi sau khi khôi phục
@@ -453,10 +482,15 @@ export class StudentRepository {
       s.conductRank || s.conduct_rank || 'Tốt',
       normalizedStatus,
       s.avatar || null,
+      s.email ?? null,
+      s.phone ?? null,
+      s.address ?? null,
+      s.citizenId ?? s.citizen_id ?? null,
+      s.admissionDate ?? s.admission_date ?? null,
       id,
     ];
-    let sql = `UPDATE students SET full_name = $1, gender = $2, dob = $3, class_name = $4, parent_name = $5, parent_phone = $6, gpa = $7, academic_rank = $8, conduct_rank = $9, status = $10, avatar = $11, version = version + 1
-       WHERE ${whereCol} = $12 AND deleted_at IS NULL`;
+    let sql = `UPDATE students SET full_name = $1, gender = $2, dob = $3, class_name = $4, parent_name = $5, parent_phone = $6, gpa = $7, academic_rank = $8, conduct_rank = $9, status = $10, avatar = $11, email = $12, phone = $13, address = $14, citizen_id = $15, admission_date = $16, version = version + 1
+       WHERE ${whereCol} = $17 AND deleted_at IS NULL`;
     if (hasExpectedVersion) {
       params.push(parseInt(s.version, 10));
       sql += ` AND version = $${params.length}`;

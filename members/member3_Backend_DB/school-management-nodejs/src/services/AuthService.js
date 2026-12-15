@@ -110,6 +110,12 @@ export class AuthService {
         role: user.role,
         className: student?.class_name ?? className,
         studentCode: student?.student_code ?? null,
+        email: user.email || '',
+        phone: user.phone || '',
+        avatarUrl: user.avatar_url || null,
+        avatar: user.avatar_url || null,
+        address: user.address || '',
+        bio: user.bio || '',
       },
     };
   }
@@ -144,6 +150,12 @@ export class AuthService {
       role: user.role,
       className: student?.class_name ?? className,
       studentCode: student?.student_code ?? null,
+      email: user.email || '',
+      phone: user.phone || '',
+      avatarUrl: user.avatar_url || null,
+      avatar: user.avatar_url || null,
+      address: user.address || '',
+      bio: user.bio || '',
     };
   }
 

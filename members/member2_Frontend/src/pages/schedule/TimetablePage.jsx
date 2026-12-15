@@ -1,4 +1,3 @@
-/** Tầng giao diện React. Cập nhật các luồng KAN liên quan, Nhóm HTQLLH / Codex, 13/12/2026. */
 /**
  * TimetablePage — Thời khóa biểu lớp học
  *
@@ -7,16 +6,15 @@
  * Header row và cột "Tiết" được sticky.
  *
  * GVCN: chỉ xem lớp chủ nhiệm của mình (chip read-only, không có nút add/edit/delete)
- * GVBM: chỉ xem các tiết được giao cho tài khoản trong tuần đang chọn.
+ * BGH/GV: dropdown chọn lớp bình thường
  * Requirements: 4.1, 4.2, 4.3, 4.4
  */
 
 import { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext.jsx';
-import { useSemester } from '../../context/SemesterContext.jsx';
 import { ROLES } from '../../constants/roles.js';
-import { fetchSchedulePageData } from '../../api/stubs.js';
-import { schoolToday, schoolWeekOptions, schoolWeekStart, shiftSchoolDate } from '../../utils/schoolCalendar.js';
+import { fetchScheduleTemplates, fetchClasses, fetchExams } from '../../api/stubs.js';
+import { buildExamSlotMap } from '../../utils/examScheduleHelper.js';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -45,87 +43,189 @@ const PERIOD_TIMES = {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-/**
- * Định dạng ngày hiển thị của một cột lịch tuần.
- * @param {string} weekStart - Ngày thứ Hai.
- * @param {number} dayOfWeek - Chỉ số thứ, bắt đầu từ 1.
- * @returns {string} Ngày dạng DD/MM.
- */
-function getDateLabel(weekStart, dayOfWeek) {
-  const [, month, day] = shiftSchoolDate(weekStart, dayOfWeek - 1).split('-');
-  return day + '/' + month;
+/** Trả về ngày Thứ Hai của tuần chứa date (Date object hoặc Date hiện tại) */
+function getMondayOfWeek(date) {
+  const d = date ? new Date(date) : new Date();
+  const day = d.getDay(); // 0 = Sunday
+  const diff = day === 0 ? -6 : 1 - day; // khoảng cách tới thứ 2
+  d.setDate(d.getDate() + diff);
+  return d;
 }
 
-/**
- * Hiển thị một tiết học theo lớp hoặc theo giáo viên.
- * @param {Object} props - Tiết học và chế độ xem hiện tại.
- * @returns {JSX.Element} Nội dung ô lịch.
- */
-function SlotCell({ slot, isTeacherView = false }) {
-  if (!slot) {
+/** Format YYYY-MM-DD từ Date object */
+function formatDateISO(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Format DD/MM từ Date object */
+function formatDDMM(d) {
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/** Sinh danh sách 8 tuần từ tuần hiện tại */
+function generateWeekOptions() {
+  const today = new Date();
+  const monday = getMondayOfWeek(today);
+  const options = [];
+  for (let i = 0; i < 8; i++) {
+    const start = new Date(monday);
+    start.setDate(monday.getDate() + i * 7);
+    const end = new Date(start);
+    end.setDate(start.getDate() + 4); // Thứ Sáu
+    const value = formatDateISO(start);
+    const label = `Tuần ${formatDDMM(start)} – ${formatDDMM(end)}/${end.getFullYear()}`;
+    options.push({ value, label });
+  }
+  return options;
+}
+
+/** Lấy ngày hiển thị của một ngày trong tuần (dayOfWeek: 1=Thứ2..5=Thứ6) */
+function getDateLabel(weekStart, dayOfWeek) {
+  const [y, m, d] = weekStart.split('-').map(Number);
+  const base = new Date(y, m - 1, d);
+  base.setDate(base.getDate() + (dayOfWeek - 1));
+  return `${String(base.getDate()).padStart(2, '0')}/${String(base.getMonth() + 1).padStart(2, '0')}`;
+}
+
+// ─── Sub-components ───────────────────────────────────────────────────────────
+
+function SlotCell({ slot, exams = [], isTeacherView = false }) {
+  const hasExams = Array.isArray(exams) && exams.length > 0;
+  if (!slot && !hasExams) {
     return (
       <div className="h-full bg-[#f8fafc] rounded flex items-center justify-center min-h-[80px]">
         <span className="text-[#cbd5e1] text-[11px]">—</span>
       </div>
     );
   }
+
   return (
-    <div className="h-full bg-[#eff4ff] border border-[#bfdbfe] rounded p-2 flex flex-col gap-1 min-h-[80px]">
-      <p className="text-label-sm font-semibold text-[#1e40af] leading-tight line-clamp-2">{slot.subjectName}</p>
-      <p className="text-[11px] font-medium text-[#334155] leading-tight line-clamp-1">
-        {isTeacherView && slot.classId ? `Lớp ${slot.classId}` : slot.teacherName}
-      </p>
-      <div className="flex items-center gap-1 mt-auto flex-wrap">
-        <span className="inline-block text-[10px] font-medium bg-white text-[#334155] border border-[#e2e8f0] px-1.5 py-0.5 rounded leading-none">{slot.room}</span>
-        <span className="text-[10px] text-[#64748b] leading-none">{slot.timeRange}</span>
-      </div>
+    <div className="h-full flex flex-col gap-1.5 min-h-[80px]">
+      {slot && (
+        <div className="bg-[#eff4ff] border border-[#bfdbfe] rounded p-2 flex flex-col gap-1 flex-1">
+          <p className="text-label-sm font-semibold text-[#1e40af] leading-tight line-clamp-2">
+            {slot.subjectName}
+          </p>
+          <p className="text-[11px] font-medium text-[#334155] leading-tight line-clamp-1">
+            {isTeacherView && slot.classId ? `Lớp ${slot.classId}` : slot.teacherName}
+          </p>
+          <div className="flex items-center gap-1 mt-auto flex-wrap">
+            <span className="inline-block text-[10px] font-medium bg-white text-[#334155] border border-[#e2e8f0] px-1.5 py-0.5 rounded leading-none">
+              {slot.room}
+            </span>
+            <span className="text-[10px] text-[#64748b] leading-none">
+              {slot.timeRange}
+            </span>
+          </div>
+        </div>
+      )}
+      {hasExams && exams.map((exam) => (
+        <div
+          key={exam.id ?? `${exam.subject_name}-${exam.exam_date}`}
+          className="bg-[#fef2f2] border border-[#fca5a5] rounded p-2 flex flex-col gap-0.5"
+        >
+          <span className="text-[10px] font-bold uppercase text-[#b91c1c] leading-none">
+            {exam.exam_type || exam.examType || 'Kiểm tra / Thi'}
+          </span>
+          <p className="text-label-sm font-semibold text-[#991b1b] leading-tight line-clamp-2">
+            {exam.subject_name || exam.subjectName}
+          </p>
+          <div className="flex items-center gap-1 flex-wrap text-[10px] text-[#7f1d1d]">
+            {(exam.class_name || exam.className) && isTeacherView && (
+              <span className="font-semibold">Lớp {exam.class_name || exam.className} ·</span>
+            )}
+            <span>{String(exam.start_time || exam.startTime || '').slice(0, 5)}</span>
+            {exam.room && <span>· {exam.room}</span>}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
 
-/**
- * Hiển thị lịch tuần theo lớp học hoặc giáo viên đang đăng nhập.
- * @returns {JSX.Element} Bộ chọn tuần và lưới thời khóa biểu.
- */
+// ─── Page ─────────────────────────────────────────────────────────────────────
+
 export default function TimetablePage() {
   const { role, user } = useAuth();
-  const term = useSemester();
+  const isGVCN = role === ROLES.GVCN;
   const isGV = role === ROLES.GV;
-  const thisWeek = schoolWeekStart(schoolToday());
-  const weekOptions = useMemo(() => schoolWeekOptions(term?.startDate, term?.endDate, thisWeek),
-    [term?.startDate, term?.endDate, thisWeek]);
-  const defaultWeek = weekOptions.find((week) => week.value === thisWeek)?.value ?? weekOptions[0]?.value ?? thisWeek;
-  const [weekChoice, setSelectedWeek] = useState('');
-  const [result, setResult] = useState(null);
-  const selectedWeek = weekOptions.some(({ value }) => value === weekChoice) ? weekChoice : defaultWeek;
-  const activeResult = result?.week === selectedWeek && result?.userId === user?.id ? result : null;
-  const isLoading = !activeResult;
-  const error = activeResult?.error;
-  const displayClass = activeResult?.data?.classId;
 
-  const slotMap = useMemo(() => {
-    const map = {};
-    for (const slot of activeResult?.data?.slots ?? []) {
-      const date = shiftSchoolDate(selectedWeek, slot.dayOfWeek - 1);
-      if ((term?.startDate && date < term.startDate) || (term?.endDate && date > term.endDate)) continue;
-      const key = slot.dayOfWeek + '_' + slot.period;
-      // Giữ cả hai tiết nếu lịch cũ có nhiều lớp cùng một ô giờ.
-      (map[key] ??= []).push({ ...slot, timeRange: slot.timeRange || PERIOD_TIMES[slot.period] });
-    }
-    return map;
-  }, [activeResult, selectedWeek, term?.startDate, term?.endDate]);
+  const WEEK_OPTIONS = useMemo(() => generateWeekOptions(), []);
+  const defaultWeek = WEEK_OPTIONS[0]?.value ?? formatDateISO(getMondayOfWeek(new Date()));
 
+  const [selectedClass, setSelectedClass] = useState(isGVCN ? (user?.className ?? '') : '');
+  const [selectedWeek, setSelectedWeek]   = useState(defaultWeek);
+  const [classes, setClasses]             = useState([]);
+  const [slotMap, setSlotMap]             = useState({});
+  const [exams, setExams]                 = useState([]);
+  const [isLoading, setIsLoading]         = useState(false);
+  const [error, setError]                 = useState(null);
+
+  // Cập nhật selectedClass cho GVCN khi user được restore
   useEffect(() => {
+    if (isGVCN && user?.className && !selectedClass) {
+      setSelectedClass(user.className);
+    }
+  }, [isGVCN, user?.className]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Fetch data khi class hoặc week thay đổi (GVBM tự động lấy lịch giảng dạy cá nhân)
+  useEffect(() => {
+    const classId = isGV ? '' : (selectedClass || (isGVCN ? user?.className : null));
+    if (!isGV && (!classId || !selectedWeek)) return;
+    if (!selectedWeek) return;
+
     let cancelled = false;
-    const userId = user?.id;
-    // Máy chủ tự lấy phạm vi theo tài khoản đăng nhập, không gửi tên giáo viên hay lớp từ trình duyệt.
-    fetchSchedulePageData('', selectedWeek)
-      .then((data) => { if (!cancelled) setResult({ week: selectedWeek, userId, data }); })
+    setIsLoading(true);
+    setError(null);
+
+    Promise.all([
+      fetchScheduleTemplates(classId),
+      // Nạp đồng thời lịch kiểm tra & thi để hiển thị trực tiếp lên lưới TKB tuần
+      fetchExams({ className: classId || undefined }).catch(() => []),
+    ])
+      .then(([templates, examList]) => {
+        if (cancelled) return;
+        const map = {};
+        (Array.isArray(templates) ? templates : []).forEach((s) => {
+          map[`${s.dayOfWeek ?? s.day_of_week}_${s.period}`] = {
+            classId:     s.class_id || s.classId || '',
+            subjectName: s.subject_name || s.subjectName || '',
+            teacherName: s.teacher_name || s.teacherName || '',
+            room:        s.room || '',
+            timeRange:   PERIOD_TIMES[s.period] || '',
+          };
+        });
+        setSlotMap(map);
+        setExams(Array.isArray(examList) ? examList : []);
+      })
       .catch((err) => {
-        if (!cancelled) setResult({ week: selectedWeek, userId, error: err.message || 'Lỗi khi tải thời khóa biểu' });
+        if (!cancelled) setError(err.message || 'Lỗi khi tải thời khóa biểu');
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
       });
+
     return () => { cancelled = true; };
-  }, [selectedWeek, user?.id, role]);
+  }, [selectedClass, selectedWeek, isGV]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Chỉ BGH cần tải danh sách toàn bộ lớp để chọn trên dropdown
+  useEffect(() => {
+    if (isGVCN || isGV) return;
+    fetchClasses()
+      .then((data) => {
+        if (Array.isArray(data) && data.length > 0) {
+          setClasses(data);
+          if (!selectedClass) {
+            const first = data[0];
+            setSelectedClass(first.class_name || first.className || first.id || '');
+          }
+        }
+      })
+      .catch(() => {});
+  }, [isGVCN, isGV]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const displayClass = isGVCN ? (user?.className ?? selectedClass) : selectedClass;
+  const examSlotMap = useMemo(() => buildExamSlotMap(exams, selectedWeek), [exams, selectedWeek]);
 
   return (
     <div className="space-y-5">
@@ -150,13 +250,41 @@ export default function TimetablePage() {
 
           {/* Class / Teacher scope indicator */}
           <div className="flex items-center gap-2">
-            <span className="text-label-sm font-medium text-[#475569] whitespace-nowrap">
+            <label htmlFor="class-select" className="text-label-sm font-medium text-[#475569] whitespace-nowrap">
               {isGV ? 'Giáo viên:' : 'Lớp học:'}
-            </span>
-            <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#eff4ff] text-[#004ac6] border border-[#c3c6d7] text-body-sm font-semibold">
-              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">lock</span>
-              {isGV ? (user?.fullName || user?.name || 'Giáo viên bộ môn') : (displayClass || '—')}
-            </span>
+            </label>
+            {isGV ? (
+              <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#eff4ff] text-[#004ac6] border border-[#c3c6d7] text-body-sm font-semibold">
+                <span className="material-symbols-outlined text-[16px]">lock</span>
+                {user?.fullName || 'Giáo viên bộ môn'}
+              </span>
+            ) : isGVCN ? (
+              <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#eff4ff] text-[#004ac6] border border-[#c3c6d7] text-body-sm font-semibold">
+                <span className="material-symbols-outlined text-[16px]">lock</span>
+                {displayClass || 'Chưa phân công'}
+              </span>
+            ) : (
+              <div className="relative">
+                <select
+                  id="class-select"
+                  value={selectedClass}
+                  onChange={(e) => setSelectedClass(e.target.value)}
+                  className="appearance-none pl-3 pr-8 py-2 text-body-sm text-[#0f172a] border border-[#e2e8f0] rounded-lg bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/30 focus:border-[#2563eb] transition cursor-pointer"
+                >
+                  {classes.length === 0 && <option value="">Đang tải...</option>}
+                  {classes.map((c) => {
+                    const val = c.class_name || c.className || c.id || '';
+                    return <option key={val} value={val}>{c.name || val}</option>;
+                  })}
+                </select>
+                <span
+                  className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 material-symbols-outlined text-[16px] text-[#94a3b8]"
+                  aria-hidden="true"
+                >
+                  expand_more
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Week selector */}
@@ -171,7 +299,7 @@ export default function TimetablePage() {
                 onChange={(e) => setSelectedWeek(e.target.value)}
                 className="appearance-none pl-3 pr-8 py-2 text-body-sm text-[#0f172a] border border-[#e2e8f0] rounded-lg bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/30 focus:border-[#2563eb] transition cursor-pointer"
               >
-                {weekOptions.map((w) => (
+                {WEEK_OPTIONS.map((w) => (
                   <option key={w.value} value={w.value}>{w.label}</option>
                 ))}
               </select>
@@ -196,7 +324,7 @@ export default function TimetablePage() {
 
       {/* ── Error state ──────────────────────────────────────────────────── */}
       {error && (
-        <div role="alert" className="flex items-center gap-3 p-4 rounded-lg bg-[#fef2f2] border border-[#fecaca] text-[#b91c1c]">
+        <div className="flex items-center gap-3 p-4 rounded-lg bg-[#fef2f2] border border-[#fecaca] text-[#b91c1c]">
           <span className="material-symbols-outlined text-[20px]">error</span>
           <p className="text-body-sm font-medium">{error}</p>
         </div>
@@ -253,17 +381,15 @@ export default function TimetablePage() {
                       </div>
                     </td>
                     {DAYS.map((day) => {
-                      const cellSlots = slotMap[`${day.dayOfWeek}_${period}`] ?? [];
+                      const key = `${day.dayOfWeek}_${period}`;
+                      const slot = slotMap[key] ?? null;
+                      const cellExams = examSlotMap[key] ?? [];
                       return (
                         <td
                           key={day.dayOfWeek}
                           className="px-2 py-2 border-r border-[#f1f5f9] last:border-r-0 align-top"
                         >
-                          {cellSlots.length ? (
-                            <div className="space-y-1.5">
-                              {cellSlots.map((slot) => <SlotCell key={slot.id} slot={slot} isTeacherView={isGV} />)}
-                            </div>
-                          ) : <SlotCell slot={null} isTeacherView={isGV} />}
+                          <SlotCell slot={slot} exams={cellExams} isTeacherView={isGV} />
                         </td>
                       );
                     })}
@@ -282,10 +408,14 @@ export default function TimetablePage() {
       </div>
 
       {/* ── Legend ───────────────────────────────────────────────────────── */}
-      <div className="flex items-center gap-4 text-label-sm text-[#64748b]">
+      <div className="flex items-center gap-4 text-label-sm text-[#64748b] flex-wrap">
         <div className="flex items-center gap-1.5">
           <div className="w-4 h-4 rounded bg-[#eff4ff] border border-[#bfdbfe]" />
           <span>Có tiết học</span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <div className="w-4 h-4 rounded bg-[#fef2f2] border border-[#fca5a5]" />
+          <span>Lịch kiểm tra / Thi</span>
         </div>
         <div className="flex items-center gap-1.5">
           <div className="w-4 h-4 rounded bg-[#f8fafc] border border-[#e2e8f0]" />

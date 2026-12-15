@@ -28,6 +28,7 @@ const StudentListPage = lazy(() => import('../pages/students/StudentListPage.jsx
 
 // Schedule pages
 const TimetablePage = lazy(() => import('../pages/schedule/TimetablePage.jsx'));
+const ExamManagementPage = lazy(() => import('../pages/schedule/ExamManagementPage.jsx'));
 
 // Communication & Parent Portal pages
 const ParentCommunicationPage = lazy(() => import('../pages/communication/ParentCommunicationPage.jsx'));
@@ -113,6 +114,8 @@ export default function AppRouter() {
           <Route element={<ProtectedRoute roles={[ROLES.GV, ROLES.GVCN, ROLES.BGH]} />}>
             <Route path={ROUTES.STUDENTS} element={<StudentListPage />} />
             <Route path={ROUTES.GRADEBOOK} element={<GradebookPage />} />
+            {/* PBI-83: Quản lý Lịch kiểm tra & Thi (khớp với StudentExamsPage của HS/PH) */}
+            <Route path={ROUTES.EXAMS_MANAGE} element={<ExamManagementPage />} />
           </Route>
 
           {/* Giữ đường dẫn cũ cho mỗi vai trò và dùng lịch học sinh đã xác minh cho HS/PH. */}
